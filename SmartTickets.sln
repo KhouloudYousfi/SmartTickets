@@ -1,0 +1,52 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.Api", "SmartTickets.Api\SmartTickets.Api.csproj", "{E16D56E3-D333-49C0-B1AB-AA16CB59F8D9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.Core", "SmartTickets.Core\SmartTickets.Core.csproj", "{C23BD08A-70D1-46B6-A842-9B4FDB617A54}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.Infrastructure", "SmartTickets.Infrastructure\SmartTickets.Infrastructure.csproj", "{6E36E86D-E373-466F-B7A6-9CFCE02CC601}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.ML", "SmartTickets.ML\SmartTickets.ML.csproj", "{54C8EC95-4AB0-4BF6-8982-EC29CAE3E1C7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.Tests", "SmartTickets.Tests\SmartTickets.Tests.csproj", "{659424D3-E611-491B-8E24-95A11B3223E5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.AccountProvisioning", "tools\account_provisioning\SmartTickets.AccountProvisioning.csproj", "{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{E16D56E3-D333-49C0-B1AB-AA16CB59F8D9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E16D56E3-D333-49C0-B1AB-AA16CB59F8D9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E16D56E3-D333-49C0-B1AB-AA16CB59F8D9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E16D56E3-D333-49C0-B1AB-AA16CB59F8D9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C23BD08A-70D1-46B6-A842-9B4FDB617A54}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C23BD08A-70D1-46B6-A842-9B4FDB617A54}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C23BD08A-70D1-46B6-A842-9B4FDB617A54}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C23BD08A-70D1-46B6-A842-9B4FDB617A54}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6E36E86D-E373-466F-B7A6-9CFCE02CC601}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6E36E86D-E373-466F-B7A6-9CFCE02CC601}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6E36E86D-E373-466F-B7A6-9CFCE02CC601}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6E36E86D-E373-466F-B7A6-9CFCE02CC601}.Release|Any CPU.Build.0 = Release|Any CPU
+		{54C8EC95-4AB0-4BF6-8982-EC29CAE3E1C7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{54C8EC95-4AB0-4BF6-8982-EC29CAE3E1C7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{54C8EC95-4AB0-4BF6-8982-EC29CAE3E1C7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{54C8EC95-4AB0-4BF6-8982-EC29CAE3E1C7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{659424D3-E611-491B-8E24-95A11B3223E5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{659424D3-E611-491B-8E24-95A11B3223E5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{659424D3-E611-491B-8E24-95A11B3223E5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{659424D3-E611-491B-8E24-95A11B3223E5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

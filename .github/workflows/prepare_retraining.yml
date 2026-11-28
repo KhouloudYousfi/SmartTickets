@@ -1,0 +1,56 @@
+name: Validate SmartTickets
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: smart-tickets-client/package-lock.json
+
+      - name: Restore .NET dependencies
+        run: dotnet restore SmartTickets.sln
+
+      - name: Build .NET solution
+        run: dotnet build SmartTickets.sln --configuration Release --no-restore
+
+      - name: Run .NET tests that do not require local model artifacts
+        run: >
+          dotnet test ./SmartTickets.Tests/SmartTickets.Tests.csproj
+          --configuration Release
+          --no-build
+          --verbosity minimal
+          --filter "FullyQualifiedName!~ResolveArtifactPath_PrefersCanonicalArtifactPath&FullyQualifiedName!~ResolveMetadataPath_PrefersCanonicalMetadataJson&FullyQualifiedName!~PublicationGuardAcceptsCanonicalArtifactWithGroupedOofEvidence&FullyQualifiedName!~CanonicalArtifact_LoadsWithCurrentInputContract&FullyQualifiedName!~MetadataGenerator_ValidatesHistoricalSnapshotIntegrityWithoutClaimingSourceParity&FullyQualifiedName!~CurrentMetadataFiles_AreResolvedThroughTheCanonicalLocator&FullyQualifiedName!~ModelProvider_LoadsTheCurrentCanonicalArtifactThroughCanonicalContract&FullyQualifiedName!~CurrentModelArtifactLocator_ResolvesCanonicalPathsOnly&FullyQualifiedName!~CanonicalModelsProduceRealPredictionsConsumedByTopsis"
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: ./smart-tickets-client
+
+      - name: Lint frontend
+        run: npm run lint
+        working-directory: ./smart-tickets-client
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: ./smart-tickets-client
+
+      - name: Run frontend tests
+        run: npm test
+        working-directory: ./smart-tickets-client

@@ -1,0 +1,98 @@
+# ===========================
+# Documentation temporaire
+# ===========================
+Docs/*
+!Docs/
+!Docs/Schema_SMART_TICKETS.sql
+!Docs/forecasting/
+!Docs/forecasting/Decision-methodologique-previsions-mensuelles-SmartTickets.md
+/Docs/Schema_SMART_TICKETS.sql
+/Docs/forecasting/Decision-methodologique-previsions-mensuelles-SmartTickets.md
+/Docs/forecasting/validation-prevision-mensuelle.md
+
+# ===========================
+# Visual Studio / .NET
+# ===========================
+.vs/
+**/bin/
+**/obj/
+
+*.user
+*.suo
+*.cache
+
+# ===========================
+# React / Node
+# ===========================
+node_modules/
+dist/
+dist-ssr/
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+*.local
+# ===========================
+# IDE
+# ===========================
+.vscode/
+!.vscode/extensions.json
+.idea/
+
+# ===========================
+# Système
+# ===========================
+.DS_Store
+Thumbs.db
+
+# ===========================
+# Fichiers temporaires
+# ===========================
+*.sw?
+*.tmp
+*.bak
+*.old
+*.orig
+*~
+desktop.ini
+
+# ===========================
+# Variables d'environnement
+# ===========================
+.env
+.env.*
+!/.env.seed.example
+.env.local
+.fake
+# Local secrets and signing certificates
+secrets*.json
+*.pfx
+*.p12
+*.key
+*.pem
+# ===========================
+# Archives and generated artifacts
+# ===========================
+Diagnostics/archive/
+Diagnostics/archive/*.zip
+SmartTickets.Tests/TestResults/
+**/TestResults/
+Legacy/EXPERIMENTAL/
+*.log
+benchmark*.txt
+
+# Generated local tool outputs
+/tools/LLM-Benchmark/results/
+/tools/diagnostics/Runtime_*.json
+/tools/training/TrainChallengers/build-errors.txt
+
+# Local-only historical seed and ticket lifecycle worker
+/SmartTickets.Infrastructure/Seed/SeedData.cs
+/SmartTickets.TicketLifecycle.Worker/
+/SmartTickets.TicketLifecycle.Worker.Tests/
+/_deploy/TicketLifecycle-20261012-1807/
+
+.fake
