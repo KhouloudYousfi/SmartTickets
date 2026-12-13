@@ -36,6 +36,7 @@ export default function App() {
           <Routes>
             {/* Public */}
             <Route path="/login"    element={<LoginPage />} />
+            <Route path="/register" element={<LoginPage />} />
 
             {/* Protected — MainLayout contient Header + Sidebar + WebGL */}
             <Route element={<ProtectedRoute><MainLayout /></ProtectedRoute>}>

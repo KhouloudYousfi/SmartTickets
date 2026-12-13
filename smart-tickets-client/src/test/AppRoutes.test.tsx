@@ -37,10 +37,9 @@ describe('App routes', () => {
     window.history.replaceState({}, '', '/register');
   });
 
-  it('does not expose a public registration route', async () => {
+  it('exposes the public registration route', async () => {
     render(<App />);
 
-    expect(await screen.findByText('dashboard page')).toBeDefined();
-    expect(screen.queryByText(/créer un compte/i)).toBeNull();
+    expect(await screen.findByText('login page')).toBeDefined();
   });
 });

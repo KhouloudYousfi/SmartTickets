@@ -24,6 +24,20 @@ public interface ITokenService
         HttpResponse httpResponse,
         CancellationToken ct = default);
 
+    string HashRefreshTokenForStorage(string refreshToken);
+
+    Task<PreparedAuthSession> PrepareAuthSessionAsync(
+        AppUser user,
+        string refreshToken,
+        HttpResponse httpResponse,
+        CancellationToken ct = default);
+
+    PreparedAuthSession PrepareExistingAuthSession(
+        AppUser user,
+        string refreshToken,
+        DateTime refreshTokenExpiresAt,
+        HttpResponse httpResponse);
+
     Task<AuthResponse> RotateRefreshTokenAsync(
         string refreshToken,
         HttpResponse httpResponse,

@@ -26,7 +26,7 @@ public sealed class LocalEmailVerificationTests
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Auth:RestrictedDomain"] = "example.test",
+                ["Auth:RestrictedDomain"] = "itanis.tn",
                 ["Auth:BCryptWorkFactor"] = "11",
                 ["Jwt:SecretKey"] = "test-only-signing-key-with-at-least-32-bytes",
                 ["Jwt:Issuer"] = "SmartTicketsApi",
@@ -40,12 +40,12 @@ public sealed class LocalEmailVerificationTests
             TimeSpan.FromMinutes(5));
 
     [Fact]
-    public async Task Login_UnverifiedLocalAccountIsRejected()
+    public async Task Login_ActiveUnlinkedLocalAccountIsAllowed()
     {
         await using var context = new AppDbContext(InMemoryOptions());
         context.AppUsers.Add(new AppUser
         {
-            Email = "unverified@example.test",
+            Email = "unverified@itanis.tn",
             Nom = "User",
             Prenom = "Unverified",
             MotDePasseHash = BCrypt.Net.BCrypt.HashPassword("Password123!", 11),
@@ -72,24 +72,27 @@ public sealed class LocalEmailVerificationTests
             Configuration(),
             CreateReplayCache());
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            authService.LoginAsync(new LoginRequest
+        var response = await authService.LoginAsync(new LoginRequest
             {
-                Email = "unverified@example.test",
+                Email = "unverified@itanis.tn",
                 Password = "Password123!"
-            }, new DefaultHttpContext().Response));
+            }, new DefaultHttpContext().Response);
 
-        tokenService.VerifyNoOtherCalls();
+        Assert.Equal("access-token", response.AccessToken);
+        tokenService.Verify(service => service.GenerateAuthResponseAsync(
+            It.IsAny<AppUser>(),
+            It.IsAny<HttpResponse>(),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task RefreshToken_UnverifiedActiveAccountIsRejected()
+    public async Task RefreshToken_ActiveUnlinkedAccountIsAllowed()
     {
         await using var context = new AppDbContext(InMemoryOptions());
         var refreshToken = "test-refresh-token";
         var user = new AppUser
         {
-            Email = "unverified@example.test",
+            Email = "unverified@itanis.tn",
             Nom = "User",
             Prenom = "Unverified",
             IsEmailVerified = false
@@ -106,19 +109,25 @@ public sealed class LocalEmailVerificationTests
         });
         await context.SaveChangesAsync();
 
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Scheme = "https";
+        httpContext.Request.Headers.Cookie = $"refreshToken={refreshToken}";
         var tokenService = new TokenService(
             context,
             Configuration(),
-            new HttpContextAccessor());
+            new HttpContextAccessor { HttpContext = httpContext });
 
-        var (validatedUser, error) = await tokenService.ValidateRefreshTokenAsync(refreshToken);
+        var response = await tokenService.RotateRefreshTokenAsync(
+            refreshToken,
+            httpContext.Response);
 
-        Assert.Null(validatedUser);
-        Assert.NotNull(error);
+        Assert.NotNull(response.AccessToken);
+        Assert.Contains("refreshToken=", httpContext.Response.Headers.SetCookie.ToString());
+        Assert.Equal(2, await context.RefreshTokens.CountAsync());
     }
 
     [Fact]
-    public async Task TokenIssuance_UnverifiedLocalAccountIsRejected()
+    public async Task TokenIssuance_ActiveUnlinkedLocalAccountIsAllowed()
     {
         await using var context = new AppDbContext(InMemoryOptions());
         var tokenService = new TokenService(
@@ -126,14 +135,16 @@ public sealed class LocalEmailVerificationTests
             Configuration(),
             new HttpContextAccessor());
 
-        Assert.Throws<UnauthorizedAccessException>(() => tokenService.GenerateAccessToken(new AppUser
+        var accessToken = tokenService.GenerateAccessToken(new AppUser
         {
             Id = 1,
-            Email = "unverified@example.test",
+            Email = "unverified@itanis.tn",
             Nom = "Unverified",
             Prenom = "Local",
             IsEmailVerified = false,
             AuthProvider = AuthProvider.Local
-        }));
+        });
+
+        Assert.False(string.IsNullOrWhiteSpace(accessToken));
     }
 }

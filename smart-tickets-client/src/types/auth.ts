@@ -18,6 +18,14 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  nom: string;
+  prenom: string;
+  termsAccepted: boolean;
+}
+
 export interface MicrosoftLoginRequest {
   idToken: string;
 }

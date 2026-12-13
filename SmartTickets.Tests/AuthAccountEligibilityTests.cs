@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -18,7 +19,7 @@ public sealed class AuthAccountEligibilityTests
     public async Task AccessTokenValidation_RejectsAccountDeactivatedAfterTokenIssuance()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: false, isEmailVerified: true);
+        var user = CreateUser("user@itanis.tn", isActive: false, isEmailVerified: true);
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -31,10 +32,10 @@ public sealed class AuthAccountEligibilityTests
     }
 
     [Fact]
-    public async Task AccessTokenValidation_RejectsUnverifiedLocalAccount()
+    public async Task AccessTokenValidation_AcceptsActiveUnlinkedLocalAccount()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: true, isEmailVerified: false);
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: false);
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -43,14 +44,14 @@ public sealed class AuthAccountEligibilityTests
             user.Id,
             CancellationToken.None);
 
-        Assert.False(isEligible);
+        Assert.True(isEligible);
     }
 
     [Fact]
     public async Task AccessTokenValidation_AcceptsEligibleActiveAccount()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: true, isEmailVerified: true);
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: true);
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -66,7 +67,7 @@ public sealed class AuthAccountEligibilityTests
     public async Task AccessTokenValidation_PropagatesRequestCancellation()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: true, isEmailVerified: true);
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: true);
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
         using var cancellation = new CancellationTokenSource();
@@ -81,7 +82,7 @@ public sealed class AuthAccountEligibilityTests
     {
         await using var context = CreateContext();
         context.AppUsers.Add(CreateUser(
-            "user@example.test",
+            "user@itanis.tn",
             isActive: false,
             isEmailVerified: false));
         await context.SaveChangesAsync();
@@ -94,7 +95,7 @@ public sealed class AuthAccountEligibilityTests
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             service.LoginAsync(
-                new LoginRequest { Email = "user@example.test", Password = "Password123!" },
+                new LoginRequest { Email = "user@itanis.tn", Password = "Password123!" },
                 new DefaultHttpContext().Response));
 
         tokenService.VerifyNoOtherCalls();
@@ -108,18 +109,18 @@ public sealed class AuthAccountEligibilityTests
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             tokenService.GenerateAuthResponseAsync(
-                CreateUser("user@example.test", isActive: false, isEmailVerified: false),
+                CreateUser("user@itanis.tn", isActive: false, isEmailVerified: false),
                 new DefaultHttpContext().Response));
 
         Assert.Empty(await context.RefreshTokens.ToListAsync());
     }
 
     [Fact]
-    public async Task LoginAsync_RejectsActiveLocalAccountWhenEmailVerificationIsFalse()
+    public async Task LoginAsync_AcceptsActiveLocalAccountWhenEmailVerificationIsFalse()
     {
         await using var context = CreateContext();
         context.AppUsers.Add(CreateUser(
-            "local@example.test",
+            "local@itanis.tn",
             isActive: true,
             isEmailVerified: false));
         await context.SaveChangesAsync();
@@ -141,12 +142,15 @@ public sealed class AuthAccountEligibilityTests
             tokenService.Object,
             Configuration());
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            service.LoginAsync(
-                new LoginRequest { Email = "LOCAL@EXAMPLE.TEST", Password = "Password123!" },
-                new DefaultHttpContext().Response));
+        var response = await service.LoginAsync(
+            new LoginRequest { Email = "LOCAL@ITANIS.TN", Password = "Password123!" },
+            new DefaultHttpContext().Response);
 
-        tokenService.VerifyNoOtherCalls();
+        Assert.Equal("token", response.AccessToken);
+        tokenService.Verify(service => service.GenerateAuthResponseAsync(
+            It.IsAny<AppUser>(),
+            It.IsAny<HttpResponse>(),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -175,7 +179,9 @@ public sealed class AuthAccountEligibilityTests
             Configuration());
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            service.FindProvisionedMicrosoftAccountAsync("unknown-object-id", "user@example.test"));
+            service.FindLinkedMicrosoftAccountAsync(
+                "11111111-1111-1111-1111-111111111111",
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
 
         Assert.Empty(await context.AppUsers.ToListAsync());
     }
@@ -184,8 +190,9 @@ public sealed class AuthAccountEligibilityTests
     public async Task MicrosoftIdentityLookup_RejectsInactiveLinkedAccount()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: false, isEmailVerified: true);
-        user.MicrosoftId = "linked-object-id";
+        var user = CreateUser("user@itanis.tn", isActive: false, isEmailVerified: true);
+        user.MicrosoftId = "11111111-1111-1111-1111-111111111111";
+        user.MicrosoftTenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -195,17 +202,21 @@ public sealed class AuthAccountEligibilityTests
             Configuration());
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            service.FindProvisionedMicrosoftAccountAsync("linked-object-id", user.Email));
+            service.FindLinkedMicrosoftAccountAsync(
+                user.MicrosoftId,
+                user.MicrosoftTenantId));
 
         Assert.Single(await context.AppUsers.ToListAsync());
     }
 
     [Fact]
-    public async Task MicrosoftIdentityLookup_AcceptsOnlyApprovedLinkedAccountWithMatchingEmail()
+    public async Task MicrosoftIdentityLookup_AcceptsActiveLinkedIdentityWithoutEmailMatching()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: true, isEmailVerified: true);
-        user.MicrosoftId = "linked-object-id";
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: true);
+        user.Email = "different-local-address@itanis.tn";
+        user.MicrosoftId = "11111111-1111-1111-1111-111111111111";
+        user.MicrosoftTenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -214,9 +225,9 @@ public sealed class AuthAccountEligibilityTests
             new Mock<ITokenService>().Object,
             Configuration());
 
-        var found = await service.FindProvisionedMicrosoftAccountAsync(
-            "linked-object-id",
-            "USER@EXAMPLE.TEST");
+        var found = await service.FindLinkedMicrosoftAccountAsync(
+            user.MicrosoftId,
+            user.MicrosoftTenantId);
 
         Assert.Same(user, found);
     }
@@ -225,8 +236,9 @@ public sealed class AuthAccountEligibilityTests
     public async Task MicrosoftIdentityLookup_AcceptsActiveLinkedAccountWhenEmailVerificationIsFalse()
     {
         await using var context = CreateContext();
-        var user = CreateUser("user@example.test", isActive: true, isEmailVerified: false);
-        user.MicrosoftId = "linked-object-id";
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: false);
+        user.MicrosoftId = "11111111-1111-1111-1111-111111111111";
+        user.MicrosoftTenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         context.AppUsers.Add(user);
         await context.SaveChangesAsync();
 
@@ -235,11 +247,87 @@ public sealed class AuthAccountEligibilityTests
             new Mock<ITokenService>().Object,
             Configuration());
 
-        var found = await service.FindProvisionedMicrosoftAccountAsync(
-            "linked-object-id",
-            "USER@EXAMPLE.TEST");
+        var found = await service.FindLinkedMicrosoftAccountAsync(
+            user.MicrosoftId,
+            user.MicrosoftTenantId);
 
         Assert.Same(user, found);
+    }
+
+    [Fact]
+    public async Task MicrosoftLogin_UsesTenantAndObjectIdWithoutAnEmailClaim()
+    {
+        await using var context = CreateContext();
+        const string objectId = "11111111-1111-1111-1111-111111111111";
+        const string tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        var user = CreateUser("local-address@example.test", isActive: true, isEmailVerified: false);
+        user.MicrosoftId = objectId;
+        user.MicrosoftTenantId = tenantId;
+        context.AppUsers.Add(user);
+        await context.SaveChangesAsync();
+
+        var tokenService = new Mock<ITokenService>();
+        tokenService
+            .Setup(service => service.GenerateAuthResponseAsync(
+                It.IsAny<AppUser>(),
+                It.IsAny<HttpResponse>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AuthResponse
+            {
+                AccessToken = "token",
+                User = new UserDto(),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(15)
+            });
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Auth:RestrictedDomain"] = "different-domain.example",
+                ["AzureAd:Enabled"] = "true",
+                ["AzureAd:ClientId"] = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                ["AzureAd:TenantId"] = tenantId
+            })
+            .Build();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("oid", objectId),
+            new Claim("tid", tenantId)
+        ], "test"));
+        var service = new AuthService(
+            context,
+            tokenService.Object,
+            configuration,
+            null,
+            (_, _) => Task.FromResult(principal));
+
+        var response = await service.MicrosoftLoginAsync(
+            new MicrosoftLoginRequest { IdToken = "validated-test-token" },
+            new DefaultHttpContext().Response);
+
+        Assert.Equal("token", response.AccessToken);
+        tokenService.Verify(service => service.GenerateAuthResponseAsync(
+            It.Is<AppUser>(account => account.Id == user.Id),
+            It.IsAny<HttpResponse>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MicrosoftIdentityLookup_RejectsMatchingObjectIdFromDifferentTenant()
+    {
+        await using var context = CreateContext();
+        var user = CreateUser("user@itanis.tn", isActive: true, isEmailVerified: true);
+        user.MicrosoftId = "11111111-1111-1111-1111-111111111111";
+        user.MicrosoftTenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        context.AppUsers.Add(user);
+        await context.SaveChangesAsync();
+        var service = new AuthService(
+            context,
+            new Mock<ITokenService>().Object,
+            Configuration());
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.FindLinkedMicrosoftAccountAsync(
+                user.MicrosoftId,
+                "cccccccc-cccc-cccc-cccc-cccccccccccc"));
     }
 
 
@@ -276,7 +364,7 @@ public sealed class AuthAccountEligibilityTests
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Auth:RestrictedDomain"] = "example.test",
+                ["Auth:RestrictedDomain"] = "itanis.tn",
                 ["Jwt:SecretKey"] = "test-only-signing-key-with-at-least-32-bytes",
                 ["Jwt:Issuer"] = "SmartTicketsApi",
                 ["Jwt:Audience"] = "SmartTicketsClient"

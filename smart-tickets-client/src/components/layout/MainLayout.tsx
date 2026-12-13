@@ -2,6 +2,8 @@ import { Suspense, useLayoutEffect, useRef, useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, List, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
+import { LinkMicrosoftAccountButton } from '../auth/LinkMicrosoftAccountButton';
 import { GridCanvas } from './GridCanvas';
 import HeaderNotifications from './HeaderNotifications';
 import type { CriticalPriorityNotificationTicket } from '../../types/slaPrediction';
@@ -153,7 +155,7 @@ function PageContentTransition() {
 }
 
 export function MainLayout() {
-  const { logout }  = useAuth();
+  const { user, logout }  = useAuth();
   const location    = useLocation();
   const navigate    = useNavigate();
   const mod: Module = location.pathname.startsWith('/analytics') ? 'analytics' : 'predictif';
@@ -276,6 +278,10 @@ export function MainLayout() {
               <span className="material-symbols-outlined text-[18px] text-primary">person</span>
             </div>
           </div>
+          {isMicrosoftLoginEnabled
+            && user?.authProvider === 'Local'
+            && !user.isEmailVerified
+            && <LinkMicrosoftAccountButton />}
           <button onClick={logout} aria-label="Déconnexion" className="text-text-secondary hover:text-primary flex items-center transition-colors" title="Déconnexion">
             <span className="material-symbols-outlined text-[20px]">logout</span>
           </button>

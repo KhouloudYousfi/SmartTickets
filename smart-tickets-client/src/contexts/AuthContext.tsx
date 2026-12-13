@@ -3,6 +3,7 @@ import { authApi } from '../api/authApi';
 import {
   AUTH_SESSION_EXPIRED_EVENT,
   clearAccessToken,
+  isAuthSessionChangedError,
   refreshAccessToken,
   setAccessToken,
 } from '../api/axiosClient';
@@ -29,11 +30,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    clearAccessToken();
+    setAuthError(null);
+    setUser(null);
+
     try {
       await authApi.logout();
-      clearAccessToken();
-      setAuthError(null);
-      setUser(null);
       window.location.href = '/login';
     } catch (error: unknown) {
       setAuthError(apiErrorMessage(error, 'Impossible de fermer la session auprès de l’API.'));
@@ -46,10 +48,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       setUser(response.data);
     } catch (error: unknown) {
-      setUser(null);
-      setAuthError(getHttpStatus(error) === 401
-        ? null
-        : apiErrorMessage(error, 'Impossible de vérifier la session auprès de l’API.'));
+      if (getHttpStatus(error) === 401) {
+        setUser(null);
+        setAuthError(null);
+        return;
+      }
+
+      setAuthError(apiErrorMessage(error, 'Impossible de vérifier la session auprès de l’API.'));
     }
   }, []);
 
@@ -68,6 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await refreshAccessToken();
         await refreshUser();
       } catch (error: unknown) {
+        if (isAuthSessionChangedError(error)) return;
         setUser(null);
         setAuthError(getHttpStatus(error) === 401
           ? null

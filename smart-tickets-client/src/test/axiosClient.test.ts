@@ -82,6 +82,7 @@ describe('axiosClient session refresh', () => {
   });
 
   it('allows login without starting a refresh', async () => {
+    setAccessToken('previous-access-token');
     const result = await axiosClient.post('/auth/login', { email: 'person@example.test' });
 
     expect(result.data.accessToken).toBe('login-token');
@@ -99,6 +100,60 @@ describe('axiosClient session refresh', () => {
     expect(protectedRequests).toBe(1);
     expect(getAccessToken()).toBe(freshAccessToken);
     expect(localStorage.getItem('accessToken')).toBeNull();
+  });
+
+  it('removes the default authorization header when clearing the session', () => {
+    axiosClient.defaults.headers.common.Authorization = 'Bearer previous-access-token';
+    setAccessToken('access-token');
+
+    expect(axiosClient.defaults.headers.common.Authorization).toBeUndefined();
+
+    clearAccessToken();
+
+    expect(getAccessToken()).toBeNull();
+    expect(axiosClient.defaults.headers.common.Authorization).toBeUndefined();
+  });
+
+  it('does not send an access token with authentication endpoints', async () => {
+    let refreshAuthorization: unknown;
+    axiosClient.defaults.adapter = async (config) => {
+      refreshAuthorization = config.headers.get('Authorization');
+      return response(config, { accessToken: freshAccessToken });
+    };
+    setAccessToken('previous-access-token');
+
+    await axiosClient.post('/auth/refresh');
+
+    expect(refreshAuthorization).toBeUndefined();
+    expect(axiosClient.defaults.headers.common.Authorization).toBeUndefined();
+  });
+
+  it('does not restore a session from a refresh that completes after logout', async () => {
+    let finishRefresh: (() => void) | undefined;
+    const refreshFinished = new Promise<void>((resolve) => {
+      finishRefresh = resolve;
+    });
+    axiosClient.defaults.adapter = async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshRequests += 1;
+        await refreshFinished;
+        return response(config, { accessToken: freshAccessToken });
+      }
+
+      protectedRequests += 1;
+      return response(config, { ok: true });
+    };
+    setAccessToken(makeAccessToken(-30));
+
+    const request = axiosClient.get('/tickets');
+    await vi.waitFor(() => expect(refreshRequests).toBe(1));
+    clearAccessToken();
+    finishRefresh?.();
+
+    await expect(request).rejects.toThrow('Authentication session changed during token refresh.');
+    expect(getAccessToken()).toBeNull();
+    expect(axiosClient.defaults.headers.common.Authorization).toBeUndefined();
+    expect(protectedRequests).toBe(0);
   });
 
   it('shares one refresh across simultaneous 401 responses', async () => {

@@ -1,7 +1,10 @@
 import { axiosClient } from './axiosClient';
-import { AuthResponse, LoginRequest, MicrosoftLoginRequest } from '../types/auth';
+import { AuthResponse, LoginRequest, MicrosoftLoginRequest, RegisterRequest } from '../types/auth';
 
 export const authApi = {
+  register: (data: RegisterRequest) =>
+    axiosClient.post<AuthResponse>('/auth/register', data),
+
   login: (data: LoginRequest) =>
     axiosClient.post<AuthResponse>('/auth/login', data),
 

@@ -1,17 +1,25 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { AuthBackground } from '../components/auth/AuthBackground';
 import { LoginForm } from '../components/auth/LoginForm';
+import { RegisterForm } from '../components/auth/RegisterForm';
 
 /**
  * LoginPage — Page d'authentification ITANIS
  */
 export default function LoginPage() {
   const { isAuthenticated } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isRegistering = location.pathname === '/register';
 
   if (isAuthenticated) {
     return <Navigate to="/predictif/dashboard" replace />;
   }
+
+  const toggleView = (view: 'login' | 'register') => {
+    navigate(view === 'register' ? '/register' : '/login');
+  };
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', color: 'white', overflowY: 'auto', fontFamily: 'Roboto, sans-serif', position: 'relative' }}>
@@ -64,13 +72,19 @@ export default function LoginPage() {
               textTransform: 'uppercase',
               textAlign: 'center',
             }}>
-              Portail de Connexion
+              {isRegistering ? 'Créer un compte' : 'Portail de Connexion'}
             </p>
           </div>
 
-          <div style={{ animation: 'fadeIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards' }}>
-            <LoginForm />
-          </div>
+          {isRegistering ? (
+            <div style={{ animation: 'fadeIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards' }}>
+              <RegisterForm onToggleView={() => toggleView('login')} />
+            </div>
+          ) : (
+            <div style={{ animation: 'fadeIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards' }}>
+              <LoginForm onToggleView={() => toggleView('register')} />
+            </div>
+          )}
         </main>
       </div>
 

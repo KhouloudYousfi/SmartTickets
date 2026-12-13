@@ -1,20 +1,58 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { useAuth } from '../../hooks/useAuth';
 import { authApi } from '../../api/authApi';
+import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
 
-/**
- * MicrosoftLoginButton — Bouton stylisé
- * Glassmorphism orange avec logo Microsoft couleurs officielles
- */
-export function MicrosoftLoginButton() {
+interface MicrosoftLoginButtonProps {
+  disabled?: boolean;
+  onLoadingChange?: (isLoading: boolean) => void;
+}
+
+function getHttpStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) return undefined;
+  const response = error.response;
+  if (typeof response !== 'object' || response === null || !('status' in response)) return undefined;
+  return typeof response.status === 'number' ? response.status : undefined;
+}
+
+export function MicrosoftLoginButton({
+  disabled = false,
+  onLoadingChange,
+}: MicrosoftLoginButtonProps) {
+  if (!isMicrosoftLoginEnabled) {
+    return (
+      <button type="button" disabled className="btn-microsoft">
+        <MicrosoftLogo />
+        <span style={{ fontWeight: 500 }}>Continuer avec Microsoft</span>
+      </button>
+    );
+  }
+
+  return (
+    <ConfiguredMicrosoftLoginButton
+      disabled={disabled}
+      onLoadingChange={onLoadingChange}
+    />
+  );
+}
+
+function ConfiguredMicrosoftLoginButton({
+  disabled,
+  onLoadingChange,
+}: MicrosoftLoginButtonProps) {
   const { instance } = useMsal();
   const { login } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestInFlight = useRef(false);
 
   const handleLogin = async () => {
+    if (disabled || requestInFlight.current) return;
+
+    requestInFlight.current = true;
     setIsLoading(true);
+    onLoadingChange?.(true);
     setError(null);
     try {
       const response = await instance.loginPopup({
@@ -26,11 +64,33 @@ export function MicrosoftLoginButton() {
       const apiResponse = await authApi.microsoftLogin({ idToken });
       login(apiResponse.data);
     } catch (err: unknown) {
-      const e = err as { errorCode?: string; response?: { data?: { detail?: string } }; message?: string };
-      if (e?.errorCode === 'user_cancelled') { setIsLoading(false); return; }
-      setError(e?.response?.data?.detail || e?.message || 'Erreur Microsoft.');
+      if (typeof err === 'object' && err !== null && 'errorCode' in err && err.errorCode === 'user_cancelled') {
+        return;
+      }
+
+      if (getHttpStatus(err) === 401) {
+        setError(
+          "Connexion Microsoft refusée. Vérifiez que votre compte SmartTickets est actif. Si cette identité n'est pas encore associée, créez d'abord un compte local, puis liez Microsoft depuis votre compte.",
+        );
+        return;
+      }
+
+      const apiError = typeof err === 'object' && err !== null
+        ? err as {
+          response?: { data?: { detail?: string; message?: string } };
+          message?: string;
+        }
+        : {};
+      setError(
+        apiError.response?.data?.detail
+          || apiError.response?.data?.message
+          || apiError.message
+          || 'Erreur Microsoft.',
+      );
     } finally {
+      requestInFlight.current = false;
       setIsLoading(false);
+      onLoadingChange?.(false);
     }
   };
 
@@ -38,27 +98,33 @@ export function MicrosoftLoginButton() {
     <div>
       <button
         type="button"
-        onClick={handleLogin}
-        disabled={isLoading}
+        onClick={() => void handleLogin()}
+        disabled={disabled || isLoading}
+        aria-busy={isLoading}
         className="btn-microsoft"
       >
-        {/* Logo Microsoft couleurs officielles */}
-        <svg width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
-          <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-          <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-          <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-          <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-        </svg>
+        <MicrosoftLogo />
         <span style={{ fontWeight: 500 }}>
-          {isLoading ? 'Connexion Microsoft...' : 'Se connecter avec Microsoft'}
+          {isLoading ? 'Connexion Microsoft…' : 'Continuer avec Microsoft'}
         </span>
       </button>
 
       {error && (
-        <p style={{ color: '#f87171', fontSize: '12px', textAlign: 'center', marginTop: '6px', fontFamily: 'Roboto, sans-serif' }}>
+        <p role="alert" style={{ color: '#f87171', fontSize: '12px', textAlign: 'center', marginTop: '6px', fontFamily: 'Roboto, sans-serif' }}>
           {error}
         </p>
       )}
     </div>
+  );
+}
+
+function MicrosoftLogo() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
+      <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+      <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+      <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+      <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+    </svg>
   );
 }

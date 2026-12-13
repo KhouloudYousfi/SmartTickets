@@ -1,5 +1,4 @@
 using SmartTickets.Core.Entities;
-using SmartTickets.Core.Enums;
 
 namespace SmartTickets.Core.Security;
 
@@ -12,11 +11,7 @@ public static class AccountAccessPolicy
             return false;
         }
 
-        var isMicrosoftAccount =
-            user.AuthProvider == AuthProvider.Microsoft
-            || !string.IsNullOrWhiteSpace(user.MicrosoftId);
-
-        return isMicrosoftAccount || user.IsEmailVerified;
+        return true;
     }
 
     public static void EnsureCanAuthenticate(AppUser? user)

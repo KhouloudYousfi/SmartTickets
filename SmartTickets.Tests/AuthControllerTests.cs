@@ -1,14 +1,75 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using SmartTickets.Api.Controllers;
 using SmartTickets.Core.DTOs.Auth;
+using SmartTickets.Core.Exceptions;
 using SmartTickets.Core.Interfaces;
 
 namespace SmartTickets.Tests;
 
 public sealed class AuthControllerTests
 {
+    [Fact]
+    public async Task Register_WithValidRequest_ReturnsAuthResponse()
+    {
+        var response = new AuthResponse
+        {
+            AccessToken = "test-access-token",
+            User = new UserDto(),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(15)
+        };
+        var authService = new Mock<IAuthService>();
+        authService
+            .Setup(service => service.RegisterAsync(
+                It.IsAny<RegisterRequest>(),
+                It.IsAny<HttpResponse>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response);
+        var controller = CreateController(authService.Object);
+
+        var result = await controller.Register(
+            new RegisterRequest
+            {
+                Email = "user@gmail.com",
+                Password = "Password123!",
+                Nom = "User",
+                Prenom = "Test",
+                TermsAccepted = true
+            },
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Same(response, ok.Value);
+    }
+
+    [Fact]
+    public async Task Register_WhenEmailAlreadyExists_ReturnsConflict()
+    {
+        var authService = new Mock<IAuthService>();
+        authService
+            .Setup(service => service.RegisterAsync(
+                It.IsAny<RegisterRequest>(),
+                It.IsAny<HttpResponse>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AccountAlreadyExistsException());
+        var controller = CreateController(authService.Object);
+
+        var result = await controller.Register(
+            new RegisterRequest
+            {
+                Email = "user@gmail.com",
+                Password = "Password123!",
+                Nom = "User",
+                Prenom = "Test",
+                TermsAccepted = true
+            },
+            CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result.Result);
+    }
+
     [Fact]
     public async Task Login_WithValidCredentials_ReturnsAuthResponse()
     {
@@ -28,7 +89,7 @@ public sealed class AuthControllerTests
         var controller = CreateController(authService.Object);
 
         var result = await controller.Login(
-            new LoginRequest { Email = "user@example.test", Password = "valid-password" },
+            new LoginRequest { Email = "user@itanis.tn", Password = "valid-password" },
             CancellationToken.None);
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
@@ -52,10 +113,37 @@ public sealed class AuthControllerTests
         var controller = CreateController(authService.Object);
 
         var result = await controller.Login(
-            new LoginRequest { Email = "user@example.test", Password = "wrong-password" },
+            new LoginRequest { Email = "user@itanis.tn", Password = "wrong-password" },
             CancellationToken.None);
 
         Assert.IsType<UnauthorizedObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task LinkMicrosoft_WhenIdentityConflicts_ReturnsConflict()
+    {
+        var authService = new Mock<IAuthService>();
+        authService
+            .Setup(service => service.LinkMicrosoftAccountAsync(
+                It.IsAny<int>(),
+                It.IsAny<LinkMicrosoftRequest>(),
+                It.IsAny<HttpResponse>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MicrosoftAccountLinkConflictException("Identity already linked."));
+        var controller = CreateController(authService.Object);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "7")],
+            "test"));
+
+        var result = await controller.LinkMicrosoft(
+            new LinkMicrosoftRequest
+            {
+                CurrentPassword = "Password123!",
+                IdToken = "validated-test-token"
+            },
+            CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result.Result);
     }
 
     [Fact]

@@ -102,6 +102,66 @@ public class TokenService : ITokenService
         return await CreateAuthResponseAsync(user, httpResponse, null, ct);
     }
 
+    public string HashRefreshTokenForStorage(string refreshToken) =>
+        HashRefreshToken(refreshToken);
+
+    public async Task<PreparedAuthSession> PrepareAuthSessionAsync(
+        AppUser user,
+        string refreshToken,
+        HttpResponse httpResponse,
+        CancellationToken ct = default)
+    {
+        AccountAccessPolicy.EnsureCanAuthenticate(user);
+        var httpContext = _httpContextAccessor.HttpContext
+            ?? throw new InvalidOperationException("A current HTTP request is required to issue a refresh-token cookie.");
+        var now = DateTime.UtcNow;
+        var refreshTokenExpiresAt = now.AddDays(GetBoundedIntegerSetting(
+            "Jwt:RefreshTokenExpirationDays",
+            defaultValue: 7,
+            minimum: 1,
+            maximum: 30));
+        var refreshTokenHash = HashRefreshToken(refreshToken);
+
+        _context.RefreshTokens.Add(new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = refreshTokenHash,
+            ExpiresAt = refreshTokenExpiresAt,
+            CreatedAt = now,
+            IpAddress = httpContext.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = httpContext.Request.Headers.UserAgent.ToString()
+        });
+        user.LastLoginAt = now;
+        await _context.SaveChangesAsync(ct);
+
+        return CreatePreparedAuthSession(
+            user,
+            refreshToken,
+            refreshTokenExpiresAt,
+            httpResponse,
+            httpContext,
+            now);
+    }
+
+    public PreparedAuthSession PrepareExistingAuthSession(
+        AppUser user,
+        string refreshToken,
+        DateTime refreshTokenExpiresAt,
+        HttpResponse httpResponse)
+    {
+        AccountAccessPolicy.EnsureCanAuthenticate(user);
+        var httpContext = _httpContextAccessor.HttpContext
+            ?? throw new InvalidOperationException("A current HTTP request is required to issue a refresh-token cookie.");
+
+        return CreatePreparedAuthSession(
+            user,
+            refreshToken,
+            refreshTokenExpiresAt,
+            httpResponse,
+            httpContext,
+            DateTime.UtcNow);
+    }
+
     public async Task<AuthResponse> RotateRefreshTokenAsync(
         string refreshToken,
         HttpResponse httpResponse,
@@ -249,9 +309,46 @@ public class TokenService : ITokenService
                 Nom = user.Nom,
                 Prenom = user.Prenom,
                 AuthProvider = user.AuthProvider.ToString(),
-                IsEmailVerified = user.IsEmailVerified
+                IsEmailVerified = !string.IsNullOrWhiteSpace(user.MicrosoftId)
             }
         };
+    }
+
+    private PreparedAuthSession CreatePreparedAuthSession(
+        AppUser user,
+        string refreshToken,
+        DateTime refreshTokenExpiresAt,
+        HttpResponse httpResponse,
+        HttpContext httpContext,
+        DateTime now)
+    {
+        var expirationMinutes = GetBoundedIntegerSetting(
+            "Jwt:AccessTokenExpirationMinutes",
+            defaultValue: 60,
+            minimum: 1,
+            maximum: 60);
+        var accessToken = GenerateAccessToken(user);
+        var response = new AuthResponse
+        {
+            AccessToken = accessToken,
+            ExpiresAt = now.AddMinutes(expirationMinutes),
+            User = new UserDto
+            {
+                Id = user.Id,
+                Email = user.Email,
+                Nom = user.Nom,
+                Prenom = user.Prenom,
+                AuthProvider = user.AuthProvider.ToString(),
+                IsEmailVerified = !string.IsNullOrWhiteSpace(user.MicrosoftId)
+            }
+        };
+
+        return new PreparedAuthSession(
+            response,
+            () => httpResponse.Cookies.Append(
+                "refreshToken",
+                refreshToken,
+                RefreshTokenCookieOptions.Create(httpContext.Request, refreshTokenExpiresAt)));
     }
 
     public async Task<(AppUser? User, string? Error)> ValidateRefreshTokenAsync(
@@ -445,10 +542,25 @@ public class TokenService : ITokenService
         int userId,
         CancellationToken ct = default)
     {
-        await _context.RefreshTokens
+        var revokedAt = DateTime.UtcNow;
+        if (_context.Database.IsRelational())
+        {
+            await _context.RefreshTokens
+                .Where(rt => rt.UserId == userId && rt.RevokedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.RevokedAt, revokedAt), ct)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var tokens = await _context.RefreshTokens
             .Where(rt => rt.UserId == userId && rt.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.RevokedAt, DateTime.UtcNow), ct)
-            .ConfigureAwait(false);
+            .ToListAsync(ct);
+        foreach (var token in tokens)
+        {
+            token.RevokedAt = revokedAt;
+        }
+
+        await _context.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>

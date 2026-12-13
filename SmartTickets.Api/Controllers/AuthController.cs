@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartTickets.Core.DTOs.Auth;
+using SmartTickets.Core.Exceptions;
 using SmartTickets.Core.Interfaces;
 
 namespace SmartTickets.Api.Controllers;
@@ -17,6 +18,30 @@ public class AuthController : ControllerBase
     public AuthController(IAuthService authService)
     {
         _authService = authService;
+    }
+
+    // Création locale et ouverture immédiate de session.
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AuthResponse>> Register(
+        [FromBody] RegisterRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var response = await _authService.RegisterAsync(request, Response, ct);
+            return Ok(response);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message });
+        }
+        catch (AccountAlreadyExistsException ex)
+        {
+            return Conflict(new { detail = ex.Message });
+        }
     }
 
     // Connexion locale — vérifie le hash BCrypt côté service
@@ -110,6 +135,7 @@ public class AuthController : ControllerBase
     [Authorize]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<AuthResponse>> LinkMicrosoft(
         [FromBody] LinkMicrosoftRequest request, CancellationToken ct)
@@ -133,6 +159,10 @@ public class AuthController : ControllerBase
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(new { detail = ex.Message });
+        }
+        catch (MicrosoftAccountLinkConflictException ex)
+        {
+            return Conflict(new { detail = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

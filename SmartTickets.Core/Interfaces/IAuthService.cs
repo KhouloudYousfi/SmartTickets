@@ -6,6 +6,11 @@ namespace SmartTickets.Core.Interfaces;
 
 public interface IAuthService
 {
+    Task<AuthResponse> RegisterAsync(
+        RegisterRequest request,
+        HttpResponse httpResponse,
+        CancellationToken ct = default);
+
     Task<AuthResponse> LoginAsync(
         LoginRequest request,
         HttpResponse httpResponse,

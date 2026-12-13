@@ -50,8 +50,7 @@ public class AppUser
     public string? MicrosoftTenantId { get; set; }
 
     /// <summary>
-    /// Indicates operator/Microsoft identity verification. Local accounts are
-    /// required to be verified before authentication or token issuance.
+    /// Indicates whether the account is linked to a Microsoft identity.
     /// </summary>
     public bool IsEmailVerified { get; set; } = false;
 

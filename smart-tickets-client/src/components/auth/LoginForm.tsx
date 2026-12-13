@@ -4,12 +4,17 @@ import { authApi } from '../../api/authApi';
 import { MicrosoftLoginButton } from './MicrosoftLoginButton';
 import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
 
-export function LoginForm() {
+interface LoginFormProps {
+  onToggleView?: () => void;
+}
+
+export function LoginForm({ onToggleView }: LoginFormProps) {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isMicrosoftLoading, setIsMicrosoftLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [touched, setTouched] = useState({ email: false, password: false });
   const flashRef = useRef<HTMLDivElement>(null);
@@ -28,6 +33,7 @@ export function LoginForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading || isMicrosoftLoading) return;
     setTouched({ email: true, password: true });
     if (!validateEmail(email) || !password.trim()) return;
 
@@ -111,7 +117,7 @@ export function LoginForm() {
       )}
 
       {/* Bouton Se connecter */}
-      <button type="submit" disabled={isLoading} className="btn-primary">
+      <button type="submit" disabled={isLoading || isMicrosoftLoading} className="btn-primary">
         <span>{isLoading ? 'Connexion...' : 'Se connecter'}</span>
         {!isLoading && <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>login</span>}
         <div ref={flashRef} className="btn-flash" />
@@ -119,9 +125,21 @@ export function LoginForm() {
 
       {isMicrosoftLoginEnabled && (
         <>
-          <div className="divider-container"><span>ou</span></div>
-          <MicrosoftLoginButton />
+          <div className="divider-container"><span>OU</span></div>
+          <MicrosoftLoginButton
+            disabled={isLoading}
+            onLoadingChange={setIsMicrosoftLoading}
+          />
         </>
+      )}
+
+      {onToggleView && (
+        <p style={{ textAlign: 'center', fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: 'var(--theme-muted)', margin: 0 }}>
+          Pas encore de compte ?{' '}
+          <button type="button" onClick={onToggleView} style={{ background: 'none', border: 'none', color: '#F05A28', cursor: 'pointer', fontSize: '12px', fontFamily: 'Roboto, sans-serif', padding: 0, textDecoration: 'underline' }}>
+            Créer un compte
+          </button>
+        </p>
       )}
 
     </form>

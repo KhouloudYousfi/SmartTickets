@@ -1,6 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -8,6 +10,7 @@ using Microsoft.IdentityModel.Tokens;
 using SmartTickets.Core.DTOs.Auth;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
+using SmartTickets.Core.Exceptions;
 using SmartTickets.Core.Interfaces;
 using SmartTickets.Core.Security;
 using SmartTickets.Infrastructure.Data;
@@ -18,8 +21,7 @@ namespace SmartTickets.Infrastructure.Services;
 /// <summary>
 /// Service d'authentification hybride supportant l'authentification locale (BCrypt)
 /// et Microsoft Entra ID (OAuth 2.0 / OpenID Connect).
-/// Gere la connexion, le refresh token, la liaison de compte Microsoft
-/// et la deconnexion. Le provisionnement local est gere separement.
+/// Gere l'inscription, la connexion locale et Microsoft, la liaison de compte et la deconnexion.
 /// </summary>
 public class AuthService : IAuthService
 {
@@ -27,22 +29,168 @@ public class AuthService : IAuthService
     private readonly ITokenService _tokenService;
     private readonly IConfiguration _config;
     private readonly ITokenReplayCache? _tokenReplayCache;
+    private readonly Func<string, CancellationToken, Task<ClaimsPrincipal>> _microsoftIdTokenValidator;
 
     public AuthService(
         AppDbContext context,
         ITokenService tokenService,
         IConfiguration config,
         ITokenReplayCache? tokenReplayCache = null)
+        : this(context, tokenService, config, tokenReplayCache, null)
+    {
+    }
+
+    internal AuthService(
+        AppDbContext context,
+        ITokenService tokenService,
+        IConfiguration config,
+        ITokenReplayCache? tokenReplayCache,
+        Func<string, CancellationToken, Task<ClaimsPrincipal>>? microsoftIdTokenValidator)
     {
         _context = context;
         _tokenService = tokenService;
         _config = config;
         _tokenReplayCache = tokenReplayCache;
+        _microsoftIdTokenValidator = microsoftIdTokenValidator ?? ValidateMicrosoftIdTokenAsync;
     }
 
     private static string NormalizeEmail(string? email)
     {
         return (email ?? string.Empty).Trim().ToLowerInvariant();
+    }
+
+    public async Task<AuthResponse> RegisterAsync(
+        RegisterRequest request,
+        HttpResponse httpResponse,
+        CancellationToken ct = default)
+    {
+        var email = NormalizeEmail(request.Email);
+        if (!new EmailAddressAttribute().IsValid(email) || email.Length > 200)
+        {
+            throw new ArgumentException("Veuillez saisir une adresse e-mail valide.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Nom)
+            || request.Nom.Trim().Length > 200
+            || string.IsNullOrWhiteSpace(request.Prenom)
+            || request.Prenom.Trim().Length > 200)
+        {
+            throw new ArgumentException("Le nom et le prénom sont obligatoires.");
+        }
+
+        if (!request.TermsAccepted)
+        {
+            throw new ArgumentException("Vous devez accepter les conditions d'utilisation.");
+        }
+
+        if (!LocalPasswordHasher.IsValidForBcrypt(request.Password))
+        {
+            throw new ArgumentException(
+                "Le mot de passe doit contenir au moins 8 caractères et ne pas dépasser la limite autorisée.");
+        }
+
+        var passwordHash = LocalPasswordHasher.Hash(request.Password, _config);
+        if (await _context.AppUsers.AnyAsync(
+                user => user.Email.ToLower() == email,
+                ct))
+        {
+            throw new AccountAlreadyExistsException();
+        }
+
+        var refreshToken = _tokenService.GenerateRefreshToken();
+        var refreshTokenHash = _tokenService.HashRefreshTokenForStorage(refreshToken);
+        PreparedAuthSession? preparedSession = null;
+        var executionStrategy = _context.Database.CreateExecutionStrategy();
+
+        try
+        {
+            await executionStrategy.ExecuteAsync(async () =>
+            {
+                _context.ChangeTracker.Clear();
+                var existingUser = await _context.AppUsers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(user => user.Email.ToLower() == email, ct);
+
+                if (existingUser != null)
+                {
+                    // This token hash identifies a registration that committed before a retry.
+                    var existingSession = await _context.RefreshTokens
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(token =>
+                            token.UserId == existingUser.Id
+                            && token.TokenHash == refreshTokenHash
+                            && token.RevokedAt == null
+                            && token.ExpiresAt > DateTime.UtcNow,
+                            ct);
+
+                    if (existingSession != null
+                        && existingUser.AuthProvider == AuthProvider.Local
+                        && existingUser.IsActive
+                        && existingUser.MicrosoftId == null)
+                    {
+                        preparedSession = _tokenService.PrepareExistingAuthSession(
+                            existingUser,
+                            refreshToken,
+                            existingSession.ExpiresAt,
+                            httpResponse);
+                        return;
+                    }
+
+                    throw new AccountAlreadyExistsException();
+                }
+
+                try
+                {
+                    await using var transaction = _context.Database.IsRelational()
+                        ? await _context.Database.BeginTransactionAsync(ct)
+                        : null;
+
+                    var user = new AppUser
+                    {
+                        Email = email,
+                        Nom = request.Nom.Trim(),
+                        Prenom = request.Prenom.Trim(),
+                        MotDePasseHash = passwordHash,
+                        AuthProvider = AuthProvider.Local,
+                        MicrosoftId = null,
+                        MicrosoftTenantId = null,
+                        IsActive = true,
+                        IsEmailVerified = false,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _context.AppUsers.Add(user);
+                    await _context.SaveChangesAsync(ct);
+
+                    preparedSession = await _tokenService.PrepareAuthSessionAsync(
+                        user,
+                        refreshToken,
+                        httpResponse,
+                        ct);
+
+                    if (transaction != null)
+                    {
+                        await transaction.CommitAsync(ct);
+                    }
+                }
+                catch
+                {
+                    _context.ChangeTracker.Clear();
+                    throw;
+                }
+            });
+        }
+        catch (Exception ex) when (IsUniqueIndexViolation(ex, "IX_AppUsers_Email"))
+        {
+            throw new AccountAlreadyExistsException();
+        }
+
+        if (preparedSession == null)
+        {
+            throw new InvalidOperationException("The registration session was not prepared.");
+        }
+
+        preparedSession.AppendCookieAfterCommit();
+        return preparedSession.Response;
     }
 
     public async Task<AuthResponse> LoginAsync(
@@ -72,44 +220,25 @@ public class AuthService : IAuthService
         CancellationToken ct = default)
     {
         EnsureMicrosoftLoginEnabled();
-        var principal = await ValidateMicrosoftIdTokenAsync(request.IdToken, ct);
-
-        var oid = principal.FindFirst("oid")?.Value
-            ?? throw new UnauthorizedAccessException("Claim 'oid' manquant.");
-        var email = principal.FindFirst("preferred_username")?.Value
-            ?? principal.FindFirst("email")?.Value
-            ?? throw new UnauthorizedAccessException("Email manquant dans le token.");
-        email = NormalizeEmail(email);
-
-        var restrictedDomain = _config["Auth:RestrictedDomain"];
-        if (!string.IsNullOrEmpty(restrictedDomain))
-        {
-            var emailDomain = email.Split('@').LastOrDefault();
-            if (emailDomain != restrictedDomain)
-            {
-                throw new UnauthorizedAccessException(
-                    $"Seuls les emails @{restrictedDomain} sont autorisés.");
-            }
-        }
-
-        var user = await FindProvisionedMicrosoftAccountAsync(oid, email, ct);
+        var principal = await _microsoftIdTokenValidator(request.IdToken, ct);
+        var (tenantId, oid) = ReadMicrosoftIdentity(principal);
+        var user = await FindLinkedMicrosoftAccountAsync(oid, tenantId, ct);
 
         return await _tokenService.GenerateAuthResponseAsync(user, httpResponse, ct);
     }
 
-    internal async Task<AppUser> FindProvisionedMicrosoftAccountAsync(
+    internal async Task<AppUser> FindLinkedMicrosoftAccountAsync(
         string objectId,
-        string email,
+        string tenantId,
         CancellationToken ct = default)
     {
         var user = await _context.AppUsers
-            .FirstOrDefaultAsync(account => account.MicrosoftId == objectId, ct);
+            .FirstOrDefaultAsync(account =>
+                account.MicrosoftId == objectId
+                && account.MicrosoftTenantId == tenantId,
+                ct);
 
-        if (!AccountAccessPolicy.CanAuthenticate(user)
-            || !string.Equals(
-                NormalizeEmail(user!.Email),
-                NormalizeEmail(email),
-                StringComparison.Ordinal))
+        if (!AccountAccessPolicy.CanAuthenticate(user))
         {
             throw new UnauthorizedAccessException("Email ou mot de passe incorrect.");
         }
@@ -194,7 +323,7 @@ public class AuthService : IAuthService
             Nom = user.Nom,
             Prenom = user.Prenom,
             AuthProvider = user.AuthProvider.ToString(),
-            IsEmailVerified = user.IsEmailVerified,
+            IsEmailVerified = !string.IsNullOrWhiteSpace(user.MicrosoftId),
         };
     }
 
@@ -205,7 +334,9 @@ public class AuthService : IAuthService
         CancellationToken ct = default)
     {
         EnsureMicrosoftLoginEnabled();
-        var user = await _context.AppUsers.FindAsync(new object[] { userId }, ct);
+        var user = await _context.AppUsers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(account => account.Id == userId, ct);
 
         if (!AccountAccessPolicy.CanAuthenticate(user)
             || user!.AuthProvider != AuthProvider.Local
@@ -219,36 +350,155 @@ public class AuthService : IAuthService
             throw new UnauthorizedAccessException("Email ou mot de passe incorrect.");
         }
 
-        var principal = await ValidateMicrosoftIdTokenAsync(request.IdToken, ct);
+        var verifiedPasswordHash = user.MotDePasseHash!;
+        var principal = await _microsoftIdTokenValidator(request.IdToken, ct);
+        var (tenantId, oid) = ReadMicrosoftIdentity(principal);
 
-        var oid = principal.FindFirst("oid")?.Value
-            ?? throw new UnauthorizedAccessException("Claim 'oid' manquant.");
-        var tenantId = principal.FindFirst("tid")?.Value;
-        var microsoftEmail = NormalizeEmail(
-            principal.FindFirst("preferred_username")?.Value
-            ?? principal.FindFirst("email")?.Value);
-
-        if (!string.Equals(user.Email, microsoftEmail, StringComparison.Ordinal))
+        if (await _context.AppUsers.AnyAsync(
+                account => account.MicrosoftId == oid && account.Id != userId,
+                ct))
         {
-            throw new UnauthorizedAccessException("Email ou mot de passe incorrect.");
+            throw new MicrosoftAccountLinkConflictException(
+                "Cette identité Microsoft est déjà liée à un autre compte.");
         }
 
-        var existingMicrosoft = await _context.AppUsers
-            .FirstOrDefaultAsync(u => u.MicrosoftId == oid && u.Id != userId, ct);
+        var refreshToken = _tokenService.GenerateRefreshToken();
+        var refreshTokenHash = _tokenService.HashRefreshTokenForStorage(refreshToken);
+        PreparedAuthSession? preparedSession = null;
+        var executionStrategy = _context.Database.CreateExecutionStrategy();
 
-        if (existingMicrosoft != null)
+        try
         {
-            throw new InvalidOperationException("Ce compte Microsoft est déjà lié à un autre utilisateur.");
+            await executionStrategy.ExecuteAsync(async () =>
+            {
+                _context.ChangeTracker.Clear();
+                var currentUser = await _context.AppUsers
+                    .FirstOrDefaultAsync(account => account.Id == userId, ct);
+
+                if (!AccountAccessPolicy.CanAuthenticate(currentUser)
+                    || currentUser!.AuthProvider != AuthProvider.Local
+                    || !string.Equals(
+                        currentUser.MotDePasseHash,
+                        verifiedPasswordHash,
+                        StringComparison.Ordinal))
+                {
+                    throw new UnauthorizedAccessException("Email ou mot de passe incorrect.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(currentUser.MicrosoftId))
+                {
+                    // A matching session hash confirms a prior attempt committed successfully.
+                    var existingSession = await _context.RefreshTokens
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(token =>
+                            token.UserId == userId
+                            && token.TokenHash == refreshTokenHash
+                            && token.RevokedAt == null
+                            && token.ExpiresAt > DateTime.UtcNow,
+                            ct);
+
+                    if (currentUser.MicrosoftId == oid
+                        && currentUser.MicrosoftTenantId == tenantId
+                        && existingSession != null)
+                    {
+                        preparedSession = _tokenService.PrepareExistingAuthSession(
+                            currentUser,
+                            refreshToken,
+                            existingSession.ExpiresAt,
+                            httpResponse);
+                        return;
+                    }
+
+                    throw new MicrosoftAccountLinkConflictException(
+                        "Ce compte possède déjà une identité Microsoft liée.");
+                }
+
+                if (await _context.AppUsers.AnyAsync(
+                        account => account.MicrosoftId == oid && account.Id != userId,
+                        ct))
+                {
+                    throw new MicrosoftAccountLinkConflictException(
+                        "Cette identité Microsoft est déjà liée à un autre compte.");
+                }
+
+                try
+                {
+                    await using var transaction = _context.Database.IsRelational()
+                        ? await _context.Database.BeginTransactionAsync(ct)
+                        : null;
+
+                    var now = DateTime.UtcNow;
+                    if (_context.Database.IsRelational())
+                    {
+                        var updatedRows = await _context.AppUsers
+                            .Where(account =>
+                                account.Id == userId
+                                && account.AuthProvider == AuthProvider.Local
+                                && account.IsActive
+                                && account.MicrosoftId == null
+                                && account.MotDePasseHash == verifiedPasswordHash)
+                            .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(account => account.MicrosoftId, oid)
+                                .SetProperty(account => account.MicrosoftTenantId, tenantId)
+                                .SetProperty(account => account.IsEmailVerified, true)
+                                .SetProperty(account => account.UpdatedAt, now),
+                                ct);
+
+                        if (updatedRows != 1)
+                        {
+                            await _context.Entry(currentUser).ReloadAsync(ct);
+                            if (!string.IsNullOrWhiteSpace(currentUser.MicrosoftId))
+                            {
+                                throw new MicrosoftAccountLinkConflictException(
+                                    "Ce compte possède déjà une identité Microsoft liée.");
+                            }
+
+                            throw new UnauthorizedAccessException("Email ou mot de passe incorrect.");
+                        }
+
+                        await _context.Entry(currentUser).ReloadAsync(ct);
+                    }
+                    else
+                    {
+                        currentUser.MicrosoftId = oid;
+                        currentUser.MicrosoftTenantId = tenantId;
+                        currentUser.IsEmailVerified = true;
+                        currentUser.UpdatedAt = now;
+                        await _context.SaveChangesAsync(ct);
+                    }
+
+                    await _tokenService.RevokeAllUserTokensAsync(userId, ct);
+                    preparedSession = await _tokenService.PrepareAuthSessionAsync(
+                        currentUser,
+                        refreshToken,
+                        httpResponse,
+                        ct);
+
+                    if (transaction != null)
+                    {
+                        await transaction.CommitAsync(ct);
+                    }
+                }
+                catch
+                {
+                    _context.ChangeTracker.Clear();
+                    throw;
+                }
+            });
+        }
+        catch (Exception ex) when (IsUniqueIndexViolation(ex, "IX_AppUsers_MicrosoftId"))
+        {
+            throw new MicrosoftAccountLinkConflictException(
+                "Cette identité Microsoft est déjà liée à un autre compte.");
         }
 
-        user.MicrosoftId = oid;
-        user.MicrosoftTenantId = tenantId;
-        user.UpdatedAt = DateTime.UtcNow;
+        if (preparedSession == null)
+        {
+            throw new InvalidOperationException("The Microsoft-link session was not prepared.");
+        }
 
-        await _context.SaveChangesAsync(ct);
-        await _tokenService.RevokeAllUserTokensAsync(userId, ct);
-
-        return await _tokenService.GenerateAuthResponseAsync(user, httpResponse, ct);
+        preparedSession.AppendCookieAfterCommit();
+        return preparedSession.Response;
     }
 
     /// <summary>
@@ -274,7 +524,10 @@ public class AuthService : IAuthService
             openIdConfig.SigningKeys,
             tokenReplayCache);
 
-        var handler = new JwtSecurityTokenHandler();
+        var handler = new JwtSecurityTokenHandler
+        {
+            MapInboundClaims = false
+        };
 
         try
         {
@@ -286,6 +539,38 @@ public class AuthService : IAuthService
             throw new UnauthorizedAccessException(
                 "Token Microsoft invalide.", ex);
         }
+    }
+
+    private static (string TenantId, string ObjectId) ReadMicrosoftIdentity(
+        ClaimsPrincipal principal)
+    {
+        var tenantClaim = principal.FindFirst("tid")?.Value;
+        var objectIdClaim = principal.FindFirst("oid")?.Value;
+        if (!Guid.TryParse(tenantClaim, out var tenantId)
+            || tenantId == Guid.Empty
+            || !Guid.TryParse(objectIdClaim, out var objectId)
+            || objectId == Guid.Empty)
+        {
+            throw new UnauthorizedAccessException("Identité Microsoft invalide.");
+        }
+
+        return (tenantId.ToString("D"), objectId.ToString("D"));
+    }
+
+    private static bool IsUniqueIndexViolation(Exception exception, string indexName)
+    {
+        for (Exception? current = exception; current != null; current = current.InnerException)
+        {
+            if (current is SqlException sqlException
+                && sqlException.Errors.Cast<SqlError>().Any(error =>
+                    (error.Number == 2601 || error.Number == 2627)
+                    && error.Message.Contains(indexName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void EnsureMicrosoftLoginEnabled()

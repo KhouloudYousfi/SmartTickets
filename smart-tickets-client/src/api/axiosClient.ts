@@ -17,20 +17,43 @@ export function getAccessToken(): string | null {
 }
 
 export function setAccessToken(token: string): void {
+  sessionGeneration += 1;
+  refreshPromise = null;
   accessToken = token;
+  delete axiosClient.defaults.headers.common.Authorization;
   sessionExpirationHandled = false;
 }
 
 export function clearAccessToken(): void {
+  sessionGeneration += 1;
+  refreshPromise = null;
   accessToken = null;
+  delete axiosClient.defaults.headers.common.Authorization;
 }
 
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-let refreshPromise: Promise<string> | null = null;
+interface PendingRefresh {
+  sessionGeneration: number;
+  promise: Promise<string>;
+}
+
+class AuthSessionChangedError extends Error {
+  constructor() {
+    super('Authentication session changed during token refresh.');
+    this.name = 'AuthSessionChangedError';
+  }
+}
+
+export function isAuthSessionChangedError(error: unknown): boolean {
+  return error instanceof AuthSessionChangedError;
+}
+
+let refreshPromise: PendingRefresh | null = null;
 let sessionExpirationHandled = false;
+let sessionGeneration = 0;
 
 function isUnauthorizedError(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401;
@@ -78,7 +101,8 @@ function isRefreshableRequest(url: string | undefined): boolean {
   return !/\/auth\/(login|microsoft\/login|refresh|logout)(?:[/?]|$)/i.test(url);
 }
 
-function expireSession(): void {
+function expireSession(expectedGeneration = sessionGeneration): void {
+  if (expectedGeneration !== sessionGeneration) return;
   if (sessionExpirationHandled) return;
   sessionExpirationHandled = true;
   clearAccessToken();
@@ -87,27 +111,36 @@ function expireSession(): void {
 }
 
 export function refreshAccessToken(): Promise<string> {
-  if (!refreshPromise) {
-    refreshPromise = axiosClient
-      .post<{ accessToken?: string }>('/auth/refresh', {}, { withCredentials: true, timeout: 10000 })
-      .then(({ data }) => {
-        if (!data.accessToken) {
-          throw new Error('Refresh endpoint returned no access token.');
-        }
-        setAccessToken(data.accessToken);
-        axiosClient.defaults.headers.common.Authorization = `Bearer ${data.accessToken}`;
-        sessionExpirationHandled = false;
-        return data.accessToken;
-      })
-      .catch((error: unknown) => {
-        if (isUnauthorizedError(error)) expireSession();
-        throw error;
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
+  const requestGeneration = sessionGeneration;
+  if (refreshPromise?.sessionGeneration === requestGeneration) {
+    return refreshPromise.promise;
   }
-  return refreshPromise;
+
+  let promise: Promise<string>;
+  promise = axiosClient
+    .post<{ accessToken?: string }>('/auth/refresh', {}, { withCredentials: true, timeout: 10000 })
+    .then(({ data }) => {
+      if (!data.accessToken) {
+        throw new Error('Refresh endpoint returned no access token.');
+      }
+      if (requestGeneration !== sessionGeneration) {
+        throw new AuthSessionChangedError();
+      }
+
+      accessToken = data.accessToken;
+      sessionExpirationHandled = false;
+      return data.accessToken;
+    })
+    .catch((error: unknown) => {
+      if (isUnauthorizedError(error)) expireSession(requestGeneration);
+      throw error;
+    })
+    .finally(() => {
+      if (refreshPromise?.promise === promise) refreshPromise = null;
+    });
+
+  refreshPromise = { sessionGeneration: requestGeneration, promise };
+  return promise;
 }
 
 axiosClient.interceptors.response.use(

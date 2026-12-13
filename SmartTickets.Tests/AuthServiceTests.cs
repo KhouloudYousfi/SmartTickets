@@ -26,7 +26,7 @@ public class AuthServiceTests
             .Options;
 
     private static IConfiguration MockConfig(
-        string domain = "example.test",
+        string domain = "itanis.tn",
         string workFactor = "4") =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -46,7 +46,7 @@ public class AuthServiceTests
     }
 
     [Fact]
-    public void GenerateAccessToken_UnverifiedLocalAccountIsRejected()
+    public void GenerateAccessToken_ActiveUnlinkedLocalAccountIsAllowed()
     {
         using var ctx = new AppDbContext(InMemoryOptions());
         var tokenService = new TokenService(
@@ -59,15 +59,17 @@ public class AuthServiceTests
                 .Build(),
             new HttpContextAccessor());
 
-        Assert.Throws<UnauthorizedAccessException>(() => tokenService.GenerateAccessToken(new AppUser
+        var token = tokenService.GenerateAccessToken(new AppUser
         {
             Id = 43,
-            Email = "ordinary.user@example.test",
+            Email = "ordinary.user@itanis.tn",
             Nom = "Ordinary",
             Prenom = "User",
             IsEmailVerified = false,
             AuthProvider = AuthProvider.Local
-        }));
+        });
+
+        Assert.False(string.IsNullOrWhiteSpace(token));
     }
 
     [Fact]
@@ -90,7 +92,7 @@ public class AuthServiceTests
         Assert.Throws<UnauthorizedAccessException>(() => tokenService.GenerateAccessToken(new AppUser
         {
             Id = 42,
-            Email = "inactive@example.test",
+            Email = "inactive@itanis.tn",
             Nom = "User",
             Prenom = "Inactive",
             IsEmailVerified = true,
@@ -115,7 +117,7 @@ public class AuthServiceTests
             Assert.Throws<InvalidOperationException>(() => tokenService.GenerateAccessToken(new AppUser
             {
                 Id = 42,
-                Email = "user@example.test",
+                Email = "user@itanis.tn",
                 Nom = "User",
                 Prenom = "Test",
                 IsEmailVerified = true,
@@ -135,7 +137,7 @@ public class AuthServiceTests
         var passwordHash = BCrypt.Net.BCrypt.HashPassword("Password123!", 11);
         var user = new AppUser
         {
-            Email = "admin@example.test",
+            Email = "admin@itanis.tn",
             Nom = "User",
             Prenom = "System",
             AuthProvider = AuthProvider.Local,
@@ -164,7 +166,7 @@ public class AuthServiceTests
         var svc = BuildService(ctx, tokenMock.Object);
         var req = new LoginRequest
         {
-            Email = "Admin@EXAMPLE.TEST",
+            Email = "Admin@ITANIS.TN",
             Password = "Password123!"
         };
 
@@ -193,7 +195,7 @@ public class AuthServiceTests
             using var ctx = new AppDbContext(InMemoryOptions());
             var user = new AppUser
             {
-                Email = "login@example.test",
+                Email = "login@itanis.tn",
                 Nom = "User",
                 Prenom = "Login",
                 AuthProvider = AuthProvider.Local,
@@ -265,7 +267,7 @@ public class AuthServiceTests
         var exception = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             svc.LoginAsync(new LoginRequest
             {
-                Email = "missing@example.test",
+                Email = "missing@itanis.tn",
                 Password = "wrong-password"
             }, new Mock<HttpResponse>().Object));
 
@@ -278,7 +280,7 @@ public class AuthServiceTests
         using var ctx = new AppDbContext(InMemoryOptions());
         var user = new AppUser
         {
-            Email = "legacy@example.test",
+            Email = "legacy@itanis.tn",
             Nom = "Legacy",
             Prenom = "User",
             AuthProvider = AuthProvider.Local,
@@ -295,7 +297,7 @@ public class AuthServiceTests
         var svc = BuildService(ctx, tokenMock.Object);
         var req = new LoginRequest
         {
-            Email = "Legacy@EXAMPLE.TEST ",
+            Email = "Legacy@ITANIS.TN ",
             Password = "Password123!"
         };
 

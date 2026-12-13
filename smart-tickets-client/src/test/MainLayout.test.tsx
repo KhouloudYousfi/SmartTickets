@@ -5,8 +5,20 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainLayout } from '../components/layout/MainLayout';
 
+const { useAuthMock } = vi.hoisted(() => ({
+  useAuthMock: vi.fn(),
+}));
+
 vi.mock('../hooks/useAuth', () => ({
-  useAuth: () => ({ logout: vi.fn() }),
+  useAuth: useAuthMock,
+}));
+
+vi.mock('../config/msalConfig', () => ({
+  isMicrosoftLoginEnabled: true,
+}));
+
+vi.mock('../components/auth/LinkMicrosoftAccountButton', () => ({
+  LinkMicrosoftAccountButton: () => <button type="button">Lier un compte Microsoft</button>,
 }));
 
 vi.mock('../components/layout/GridCanvas', () => ({
@@ -16,10 +28,38 @@ vi.mock('../components/layout/GridCanvas', () => ({
 describe('MainLayout navigation', () => {
   beforeEach(() => {
     window.innerWidth = 1280;
+    useAuthMock.mockReturnValue({ logout: vi.fn(), user: null });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows Microsoft linking only for an unlinked local account', () => {
+    const renderLayout = () => render(
+      <MemoryRouter initialEntries={['/predictif/dashboard']}>
+        <Routes>
+          <Route element={<MainLayout />}>
+            <Route path="/predictif/dashboard" element={<p>Dashboard</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    useAuthMock.mockReturnValue({
+      logout: vi.fn(),
+      user: { authProvider: 'Local', isEmailVerified: false },
+    });
+    const unlinked = renderLayout();
+    expect(screen.getByRole('button', { name: 'Lier un compte Microsoft' })).toBeInTheDocument();
+    unlinked.unmount();
+
+    useAuthMock.mockReturnValue({
+      logout: vi.fn(),
+      user: { authProvider: 'Local', isEmailVerified: true },
+    });
+    renderLayout();
+    expect(screen.queryByRole('button', { name: 'Lier un compte Microsoft' })).not.toBeInTheDocument();
   });
 
   it('opens Priorisation and Reports at the top after navigating from another page', async () => {

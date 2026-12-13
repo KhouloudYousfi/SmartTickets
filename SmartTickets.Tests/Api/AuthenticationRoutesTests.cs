@@ -9,13 +9,16 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using SmartTickets.Api.Controllers;
+using SmartTickets.Core.DTOs.Auth;
+using SmartTickets.Core.Interfaces;
+using Moq;
 
 namespace SmartTickets.Tests.Api;
 
 public sealed class AuthenticationRoutesTests
 {
     [Fact]
-    public async Task LegacyRegistrationAndTrainingHttpRoutesDoNotExist()
+    public async Task RegistrationRouteExistsAndRemovedDevelopmentRoutesRemainUnavailable()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.ConfigureKestrel(options =>
@@ -24,6 +27,19 @@ public sealed class AuthenticationRoutesTests
         builder.Services
             .AddControllers()
             .AddApplicationPart(typeof(AuthController).Assembly);
+        var authService = new Mock<IAuthService>();
+        authService
+            .Setup(service => service.RegisterAsync(
+                It.IsAny<RegisterRequest>(),
+                It.IsAny<Microsoft.AspNetCore.Http.HttpResponse>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AuthResponse
+            {
+                AccessToken = "access-token",
+                User = new UserDto(),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(15)
+            });
+        builder.Services.AddSingleton(authService.Object);
 
         await using var app = builder.Build();
         app.MapControllers();
@@ -38,7 +54,10 @@ public sealed class AuthenticationRoutesTests
 
             using var registrationResponse = await client.PostAsync(
                 "/api/Auth/register",
-                new StringContent("{}", Encoding.UTF8, "application/json"));
+                new StringContent(
+                    """{"email":"user@gmail.com","password":"Password123!","nom":"User","prenom":"Test","termsAccepted":true}""",
+                    Encoding.UTF8,
+                    "application/json"));
             using var trainingResponse = await client.PostAsync(
                 "/api/MlTraining/train-all",
                 new StringContent("{}", Encoding.UTF8, "application/json"));
@@ -52,11 +71,11 @@ public sealed class AuthenticationRoutesTests
                 "/api/debug/slarisk/dataset-quality",
                 new StringContent("{}", Encoding.UTF8, "application/json"));
             using var developmentTokenResponse = await client.GetAsync(
-                "/api/Dev/token-for/user%40example.test");
+                "/api/Dev/token-for/user%40itanis.tn");
             using var runtimeDiagnosticsResponse = await client.GetAsync(
                 "/api/diagnostics/runtime-identity");
 
-            Assert.Equal(HttpStatusCode.NotFound, registrationResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, registrationResponse.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, trainingResponse.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, diagnosticsResponse.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, debugTrainingResponse.StatusCode);
