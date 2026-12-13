@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useViewportVisible } from './useViewportVisible';
+import { useTheme } from '../../contexts/ThemeContext';
 
 interface AnimatedGaugeProps {
   label: string;
@@ -16,6 +17,7 @@ export default function AnimatedGauge({
   decimals = 1,
   percentage = true,
 }: AnimatedGaugeProps) {
+  const { theme } = useTheme();
   const { ref, visible } = useViewportVisible(0.2);
   const normalized = typeof value === 'number' && Number.isFinite(value)
     ? Math.min(1, Math.max(0, value / maximum))
@@ -44,10 +46,10 @@ export default function AnimatedGauge({
   const angle = -90 + animatedRatio * 180;
 
   return (
-    <div ref={ref} aria-label={`${label} gauge`} className="grid h-full min-h-[116px] grid-cols-1 items-center gap-1 rounded-xl border border-white/10 bg-[#141414] p-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,.8fr)] sm:gap-0 sm:p-1">
+    <div ref={ref} aria-label={`${label} gauge`} className="grid h-full min-h-[116px] grid-cols-1 items-center gap-1 rounded-xl border p-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,.8fr)] sm:gap-0 sm:p-1" style={{ backgroundColor: 'var(--theme-elevated)', borderColor: 'var(--theme-border)' }}>
       {normalized === null ? <div className="flex h-24 items-center justify-center text-sm text-gray-500">N/A</div> : (
         <svg viewBox="0 0 200 120" className="h-24 w-full max-w-[190px] justify-self-center" role="img" aria-label={`${label} ${displayValue}`}>
-          <path d="M 18 96 A 82 82 0 0 1 182 96" fill="none" stroke="#292929" strokeWidth="15" strokeLinecap="round" />
+          <path d="M 18 96 A 82 82 0 0 1 182 96" fill="none" stroke="var(--theme-chart-track)" strokeWidth="15" strokeLinecap="round" />
           <path d="M 18 96 A 82 82 0 0 1 182 96" fill="none" stroke="#f05a28" strokeWidth="15" strokeLinecap="round" pathLength="100" strokeDasharray={`${animatedRatio * 100} 100`} />
           {Array.from({ length: 21 }, (_, index) => {
             const ratio = index / 20;
@@ -62,7 +64,7 @@ export default function AnimatedGauge({
                 y1={96 - Math.sin(radians) * outerRadius}
                 x2={100 + Math.cos(radians) * innerRadius}
                 y2={96 - Math.sin(radians) * innerRadius}
-                stroke={major ? '#f05a28' : '#525252'}
+                stroke={major ? '#f05a28' : theme === 'light' ? '#b9aa99' : '#74665b'}
                 strokeWidth={major ? 2 : 1}
               />
             );
@@ -72,7 +74,7 @@ export default function AnimatedGauge({
         </svg>
       )}
       <div className="flex min-w-0 flex-col items-center justify-center text-center sm:items-start sm:text-left">
-        <strong className="text-lg font-bold text-white">{displayValue}</strong>
+        <strong className="text-text-primary text-lg font-bold">{displayValue}</strong>
         <span className="break-words text-[11px] text-gray-400">{label}</span>
       </div>
     </div>

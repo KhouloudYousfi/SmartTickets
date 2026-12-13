@@ -5,6 +5,8 @@ import { msalInstance } from './config/msalConfig';
 import { AuthProvider } from './contexts/AuthContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { MainLayout } from './components/layout/MainLayout';
+import { SmartTicketsWordmark } from './components/brand/SmartTicketsWordmark';
+import { ThemeProvider } from './contexts/ThemeProvider';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 
@@ -21,9 +23,9 @@ const RapportPdf = lazy(() => import('./pages/analytics/RapportPdf'));
 
 function AppLoading() {
   return (
-    <div role="status" aria-live="polite" className="flex min-h-screen items-center justify-center gap-3 bg-[#0A0A0A] text-sm text-gray-300">
+    <div role="status" aria-live="polite" className="flex min-h-screen items-center justify-center gap-3 text-sm" style={{ backgroundColor: 'var(--theme-background)', color: 'var(--theme-muted)' }}>
       <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-primary motion-reduce:animate-none" />
-      <span>Préparation de SmartTickets…</span>
+      <span>Préparation de <SmartTicketsWordmark />…</span>
     </div>
   );
 }
@@ -59,7 +61,9 @@ export default function App() {
     </AuthProvider>
   );
 
+  const themedApplication = <ThemeProvider>{application}</ThemeProvider>;
+
   return msalInstance
-    ? <MsalProvider instance={msalInstance}>{application}</MsalProvider>
-    : application;
+    ? <MsalProvider instance={msalInstance}>{themedApplication}</MsalProvider>
+    : themedApplication;
 }
