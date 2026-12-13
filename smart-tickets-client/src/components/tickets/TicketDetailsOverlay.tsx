@@ -1,6 +1,51 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, type LucideIcon } from 'lucide-react';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button',
+  'input:not([type="hidden"])',
+  'select',
+  'textarea',
+  'iframe',
+  'object',
+  'embed',
+  'audio[controls]',
+  'video[controls]',
+  'summary',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+].join(',');
+
+function isUsableFocusTarget(element: HTMLElement): boolean {
+  if (!element.isConnected
+    || element.matches(':disabled')
+    || element.getAttribute('aria-disabled') === 'true'
+    || element.closest('[hidden], [inert], [aria-hidden="true"]')) {
+    return false;
+  }
+
+  for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+    const style = window.getComputedStyle(ancestor);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function getTabbableElements(dialog: HTMLElement): HTMLElement[] {
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    .filter((element) => element.tabIndex >= 0 && isUsableFocusTarget(element));
+}
+
+function isTopmostDialog(dialog: HTMLElement): boolean {
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  return dialogs[dialogs.length - 1] === dialog;
+}
 
 interface TicketDetailsOverlayProps {
   ariaLabel: string;
@@ -103,6 +148,10 @@ export default function TicketDetailsOverlay({
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
   const close = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
@@ -110,14 +159,66 @@ export default function TicketDetailsOverlay({
     closeTimer.current = window.setTimeout(() => onDismissRef.current(), 220);
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const activeElement = document.activeElement;
+    restoreFocusRef.current = activeElement instanceof HTMLElement
+      && activeElement !== document.body
+      && isUsableFocusTarget(activeElement)
+      ? activeElement
+      : null;
+
+    if (isTopmostDialog(dialog)) {
+      const initialFocus = headingRef.current
+        ?? getTabbableElements(dialog)[0]
+        ?? dialog;
+      initialFocus.focus({ preventScroll: true });
+    }
+
+    const handleTabKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !isTopmostDialog(dialog)) return;
+
+      const tabbableElements = getTabbableElements(dialog);
+      if (tabbableElements.length === 0) {
+        event.preventDefault();
+        dialog.focus({ preventScroll: true });
+        return;
+      }
+
+      const activeIndex = tabbableElements.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey && activeIndex <= 0) {
+        event.preventDefault();
+        tabbableElements[tabbableElements.length - 1].focus({ preventScroll: true });
+      } else if (!event.shiftKey && (activeIndex < 0 || activeIndex === tabbableElements.length - 1)) {
+        event.preventDefault();
+        tabbableElements[0].focus({ preventScroll: true });
+      }
     };
-    window.addEventListener('keydown', handleKeyDown);
+
+    const handleEscapeKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && isTopmostDialog(dialog)) {
+        close();
+      }
+    };
+
+    window.addEventListener('keydown', handleTabKeyDown, true);
+    window.addEventListener('keydown', handleEscapeKeyDown);
+
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleTabKeyDown, true);
+      window.removeEventListener('keydown', handleEscapeKeyDown);
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+
+      const restoreTarget = restoreFocusRef.current;
+      const canReceiveFocus = restoreTarget
+        && (restoreTarget.tabIndex >= 0
+          || restoreTarget.hasAttribute('tabindex')
+          || restoreTarget.matches(FOCUSABLE_SELECTOR));
+      if (restoreTarget && canReceiveFocus && isUsableFocusTarget(restoreTarget)) {
+        restoreTarget.focus({ preventScroll: true });
+      }
     };
   }, [close]);
 
@@ -129,9 +230,11 @@ export default function TicketDetailsOverlay({
       onClick={close}
     >
       <aside
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        tabIndex={-1}
         className={`ticket-details-panel ml-auto flex h-full w-full max-w-xl flex-col overflow-y-auto p-4 sm:p-6 ${closing ? 'ticket-details-panel--closing' : ''}`}
         onClick={(event) => event.stopPropagation()}
       >
@@ -139,7 +242,7 @@ export default function TicketDetailsOverlay({
           <header className="ticket-receipt-header">
             <div className="ticket-receipt-heading">
               <span className="ticket-receipt-kicker">{kicker}</span>
-              <h2>{title}</h2>
+              <h2 ref={headingRef} tabIndex={-1}>{title}</h2>
               <p>{subtitle}</p>
             </div>
             <button type="button" onClick={close} className="ticket-close-button" aria-label="Fermer les détails">
