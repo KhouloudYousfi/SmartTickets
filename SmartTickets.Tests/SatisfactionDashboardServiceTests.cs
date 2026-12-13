@@ -1,17 +1,141 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using SmartTickets.Api.Controllers;
 using SmartTickets.Core.DTOs.Satisfaction;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
+using SmartTickets.Core.Interfaces;
 using SmartTickets.Infrastructure.Data;
 using SmartTickets.Infrastructure.Services;
 using SmartTickets.ML.DTOs;
 using SmartTickets.ML.Interfaces;
+using SmartTickets.ML.Ranking.Services;
 
 namespace SmartTickets.Tests;
 
 public sealed class SatisfactionDashboardServiceTests
 {
+    [Fact]
+    public async Task Pagination_ReusesPredictionRunWithoutReInference()
+    {
+        await using var db = CreateDatabase();
+        await AddTicketsAsync(db,
+            Ticket(1, "low", DateTime.UtcNow.AddDays(-3)),
+            Ticket(2, "medium", DateTime.UtcNow.AddDays(-2)),
+            Ticket(3, "high", DateTime.UtcNow.AddDays(-1)));
+
+        var fake = new FakePredictionService(id => Prediction(id == 1 ? 2.1f : id == 2 ? 2.8f : 4.1f));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = new SatisfactionDashboardService(
+            db,
+            fake,
+            NullLogger<SatisfactionDashboardService>.Instance,
+            dashboardRunCache: cache);
+
+        var first = await service.GetAsync(new SatisfactionTicketQuery
+        {
+            Page = 1,
+            PageSize = 1,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+        Assert.Equal(3, fake.CallCount);
+        Assert.NotNull(first.DashboardRunId);
+
+        var second = await service.GetAsync(new SatisfactionTicketQuery
+        {
+            DashboardRunId = first.DashboardRunId,
+            Page = 2,
+            PageSize = 1,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+
+        Assert.Equal(3, fake.CallCount);
+        Assert.Equal(2, second.RiskTickets.Items.Single().TicketId);
+        Assert.Equal(2, second.RiskTickets.TotalCount);
+        Assert.Equal(2, second.RiskTickets.Page);
+    }
+
+    [Fact]
+    public async Task ApiContainer_InjectsCachedSatisfactionDashboardAndMapsExpiredRuns()
+    {
+        var fake = new FakePredictionService(_ => Prediction(2.5f));
+        var services = new ServiceCollection();
+        var databaseName = Guid.NewGuid().ToString();
+        services.AddLogging();
+        services.AddMemoryCache();
+        services.AddDbContext<AppDbContext>(options =>
+            options.UseInMemoryDatabase(databaseName));
+        services.AddSingleton<ISatisfactionPredictionService>(fake);
+        services.AddSingleton(Mock.Of<ISlaPredictionService>());
+        services.AddSingleton(Mock.Of<ITopsisRankingService>());
+        services.AddSingleton(Mock.Of<IModelProvider>());
+        services.AddSingleton(Mock.Of<IWebHostEnvironment>());
+        services.AddScoped<ISlaPredictionDashboardService, SlaPredictionDashboardService>();
+        services.AddScoped<ISatisfactionDashboardService, SatisfactionDashboardService>();
+        services.AddTransient<PredictionsController>();
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using (var seedScope = provider.CreateScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Companies.Add(new Companies { Id = 1, RaisonSociale = "Client test" });
+            db.Tickets.AddRange(
+                Ticket(1, "low", DateTime.UtcNow.AddDays(-2)),
+                Ticket(2, "medium", DateTime.UtcNow.AddDays(-1)));
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = provider.CreateScope();
+        var dashboard = scope.ServiceProvider.GetRequiredService<ISatisfactionDashboardService>();
+        Assert.IsType<SatisfactionDashboardService>(dashboard);
+        Assert.Equal(1, services.Count(descriptor =>
+            descriptor.ServiceType == typeof(ISatisfactionDashboardService)));
+
+        var controller = scope.ServiceProvider.GetRequiredService<PredictionsController>();
+        var firstAction = await controller.GetSatisfactionDashboard(new SatisfactionTicketQuery
+        {
+            Page = 1,
+            PageSize = 1,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+        var firstResponse = Assert.IsType<OkObjectResult>(firstAction.Result).Value
+            as SatisfactionDashboardResponse;
+        var runId = Assert.IsType<string>(firstResponse?.DashboardRunId);
+        Assert.Equal(2, fake.CallCount);
+
+        var secondAction = await controller.GetSatisfactionDashboard(new SatisfactionTicketQuery
+        {
+            DashboardRunId = runId,
+            Page = 2,
+            PageSize = 1,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+        var secondResponse = Assert.IsType<OkObjectResult>(secondAction.Result).Value
+            as SatisfactionDashboardResponse;
+
+        Assert.Equal(2, fake.CallCount);
+        Assert.Equal(2, secondResponse?.RiskTickets.Items.Single().TicketId);
+        Assert.Equal(runId, secondResponse?.DashboardRunId);
+
+        var expiredAction = await controller.GetSatisfactionDashboard(new SatisfactionTicketQuery
+        {
+            DashboardRunId = "expired-run"
+        });
+        Assert.Equal(
+            StatusCodes.Status410Gone,
+            Assert.IsType<ObjectResult>(expiredAction.Result).StatusCode);
+    }
+
     [Fact]
     public async Task RiskTable_ContainsOnlyPredictionsBelowThreshold_AndPaginates()
     {
@@ -501,8 +625,83 @@ public sealed class SatisfactionDashboardServiceTests
         Assert.Equal(1, last.RiskTickets.TotalPages);
         Assert.Empty(outOfRange.RiskTickets.Items);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetAsync(new SatisfactionTicketQuery { Page = 0 }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetAsync(new SatisfactionTicketQuery { Page = -1 }));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetAsync(new SatisfactionTicketQuery { PageSize = 0 }));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetAsync(new SatisfactionTicketQuery { PageSize = 101 }));
+    }
+
+    [Fact]
+    public async Task Pagination_PreservesFiltersAndSortAndReturnsEmptyForOutOfRangePages()
+    {
+        await using var db = CreateDatabase();
+        await AddTicketsAsync(db,
+            Ticket(1, "eligible one", DateTime.UtcNow.AddDays(-1), category: 2),
+            Ticket(2, "eligible two", DateTime.UtcNow.AddDays(-2), category: 2),
+            Ticket(3, "eligible three", DateTime.UtcNow.AddDays(-3), category: 2),
+            Ticket(4, "eligible four", DateTime.UtcNow.AddDays(-4), category: 2),
+            Ticket(5, "eligible five", DateTime.UtcNow.AddDays(-5), category: 2),
+            Ticket(6, "excluded by search", DateTime.UtcNow.AddDays(-6), category: 2),
+            Ticket(7, "eligible but not at risk", DateTime.UtcNow.AddDays(-7), category: 2),
+            Ticket(8, "eligible other category", DateTime.UtcNow.AddDays(-8), category: 3));
+        var service = CreateService(db, id => id switch
+        {
+            1 => Prediction(2.3f),
+            2 => Prediction(2.1f),
+            3 => Prediction(2.5f),
+            4 => Prediction(2.2f),
+            5 => Prediction(2.4f),
+            6 => Prediction(2.0f),
+            7 => Prediction(4.0f),
+            _ => Prediction(2.0f)
+        });
+
+        async Task<SatisfactionRiskTicketPage> GetPage(int page) =>
+            (await service.GetAsync(new SatisfactionTicketQuery
+            {
+                Page = page,
+                PageSize = 2,
+                Search = "eligible",
+                Category = "Developpement",
+                Sort = "predictedSatisfaction",
+                SortDirection = "asc"
+            })).RiskTickets;
+
+        var first = await GetPage(1);
+        var middle = await GetPage(2);
+        var last = await GetPage(3);
+        var afterLast = await GetPage(4);
+        var maximumPage = await GetPage(int.MaxValue);
+
+        Assert.Equal(new[] { 2, 4 }, first.Items.Select(item => item.TicketId));
+        Assert.Equal(new[] { 1, 5 }, middle.Items.Select(item => item.TicketId));
+        Assert.Equal(new[] { 3 }, last.Items.Select(item => item.TicketId));
+        Assert.Equal(5, last.TotalCount);
+        Assert.Equal(3, last.TotalPages);
+        Assert.Empty(afterLast.Items);
+        Assert.Empty(maximumPage.Items);
+        Assert.Equal(5, maximumPage.TotalCount);
+        Assert.Equal(3, maximumPage.TotalPages);
+    }
+
+    [Fact]
+    public async Task Pagination_AllowsMaximumPageSizeAndReturnsLastPartialPage()
+    {
+        await using var db = CreateDatabase();
+        await AddTicketsAsync(db, Enumerable.Range(1, SatisfactionBusinessRules.MaxPageSize + 1)
+            .Select(id => Ticket(id, $"ticket-{id}", DateTime.UtcNow.AddMinutes(-id)))
+            .ToArray());
+        var service = CreateService(db, _ => Prediction(2.5f));
+
+        var result = await service.GetAsync(new SatisfactionTicketQuery
+        {
+            Page = 2,
+            PageSize = SatisfactionBusinessRules.MaxPageSize
+        });
+
+        Assert.Equal(SatisfactionBusinessRules.MaxPageSize, result.RiskTickets.PageSize);
+        Assert.Equal(2, result.RiskTickets.TotalPages);
+        Assert.Equal(SatisfactionBusinessRules.MaxPageSize + 1, result.RiskTickets.TotalCount);
+        Assert.Equal(SatisfactionBusinessRules.MaxPageSize + 1, result.RiskTickets.Items.Single().TicketId);
     }
 
     [Theory]

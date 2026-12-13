@@ -4,13 +4,14 @@ import DashboardRefreshIndicator from '../components/analytics/DashboardRefreshI
 import {
   DASHBOARD_REFRESH_INTERVALS_MS,
   useDashboardRefresh,
+  type DashboardRefreshReason,
 } from '../hooks/useDashboardRefresh';
 
 function Probe({
   load,
   interval = 60_000,
 }: {
-  load: (signal: AbortSignal) => Promise<string>;
+  load: (signal: AbortSignal, reason: DashboardRefreshReason) => Promise<string>;
   interval?: number;
 }) {
   const refresh = useDashboardRefresh(load, {
@@ -33,7 +34,7 @@ function RenderCountProbe({
   load,
   onRender,
 }: {
-  load: (signal: AbortSignal) => Promise<string>;
+  load: (signal: AbortSignal, reason: DashboardRefreshReason) => Promise<string>;
   onRender: () => void;
 }) {
   onRender();
@@ -76,6 +77,25 @@ describe('useDashboardRefresh', () => {
     expect(DASHBOARD_REFRESH_INTERVALS_MS.sla).toBe(15_000);
     expect(DASHBOARD_REFRESH_INTERVALS_MS.satisfaction).toBe(15_000);
     expect(DASHBOARD_REFRESH_INTERVALS_MS.topsis).toBe(30_000);
+  });
+
+  it('identifies initial, periodic and manual snapshot loads', async () => {
+    vi.useFakeTimers();
+    const load = vi.fn(async (_signal: AbortSignal, reason: DashboardRefreshReason) => reason);
+    render(<Probe load={load} interval={100} />);
+
+    await act(async () => Promise.resolve());
+    expect(load).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'load');
+
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'interval');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser' }));
+    await act(async () => Promise.resolve());
+    expect(load).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'manual');
   });
 
   it('keeps the last successful data visible and marks it stale after a failed refresh', async () => {

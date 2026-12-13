@@ -46,9 +46,19 @@ public sealed class AnalyticsService : IAnalyticsService
         var originalTo = request.To;
         var originalTimeZone = request.Timezone;
         var referenceTime = _timeProvider.GetUtcNow().UtcDateTime;
-        if (request.From.HasValue ||
-            request.To.HasValue ||
-            string.Equals(request.Timezone, ReportPeriodHelper.DefaultTimeZone, StringComparison.OrdinalIgnoreCase))
+        if (request.To.HasValue && !request.From.HasValue)
+        {
+            var period = ReportPeriodHelper.Resolve(
+                null,
+                request.To,
+                request.Timezone,
+                referenceTime);
+            request.To = period.To;
+            request.Timezone = period.TimeZone;
+        }
+        else if (request.From.HasValue ||
+                 request.To.HasValue ||
+                 string.Equals(request.Timezone, ReportPeriodHelper.DefaultTimeZone, StringComparison.OrdinalIgnoreCase))
         {
             var period = ReportPeriodHelper.Resolve(
                 request.From,
@@ -182,6 +192,12 @@ public sealed class AnalyticsService : IAnalyticsService
                 AgentId = request.AgentId
             }, referenceTime, cancellationToken).ConfigureAwait(false);
 
+        var periodTimeZone = string.Equals(
+            request.Timezone,
+            "UTC",
+            StringComparison.OrdinalIgnoreCase)
+            ? "UTC"
+            : ReportPeriodHelper.DefaultTimeZone;
         var distributions = await BuildDistributionsAsync(
             allTickets,
             operationalRequest,
@@ -212,7 +228,13 @@ public sealed class AnalyticsService : IAnalyticsService
                 ResolutionMedianMinutes = resolutionMedian,
                 AgingMedianDays = aging.MedianDays
             },
-            Flow = await BuildFlowAsync(allTickets, request, referenceTime, warnings, cancellationToken),
+            Flow = await BuildFlowAsync(
+                allTickets,
+                request,
+                referenceTime,
+                periodTimeZone,
+                warnings,
+                cancellationToken),
             Workload = await BuildWorkloadAsync(activeTickets, operationalRequest, cancellationToken),
             Distribution = distributions[request.DistributionDimension?.ToLowerInvariant() ?? "status"],
             Distributions = distributions,
@@ -222,6 +244,7 @@ public sealed class AnalyticsService : IAnalyticsService
                 allTickets.Where(t => t.Statut == TicketStatus.Clos),
                 request,
                 referenceTime,
+                periodTimeZone,
                 warnings,
                 cancellationToken),
             CategoryPriority = await BuildCategoryPriorityAsync(activeTickets, operationalRequest, warnings, cancellationToken),
@@ -282,7 +305,8 @@ public sealed class AnalyticsService : IAnalyticsService
 
     private static async Task<List<FlowPeriod>> BuildFlowAsync(
         IQueryable<Ticket> tickets, AnalyticsDashboardRequest request,
-        DateTime referenceTime, List<DataQualityWarning> warnings, CancellationToken ct)
+        DateTime referenceTime, string periodTimeZone,
+        List<DataQualityWarning> warnings, CancellationToken ct)
     {
         var rows = await ApplySnapshotFilters(
                 tickets.Where(t => t.DateCreation <= referenceTime),
@@ -309,7 +333,7 @@ public sealed class AnalyticsService : IAnalyticsService
               : x.Date!.Value < referenceTime)
           .Where(x => (!request.From.HasValue || x.Date!.Value >= request.From.Value) &&
                       (!request.To.HasValue || x.Date!.Value < request.To.Value))
-          .GroupBy(x => PeriodKey(x.Date!.Value, granularity))
+          .GroupBy(x => PeriodKey(x.Date!.Value, granularity, periodTimeZone))
           .OrderBy(g => g.Key)
           .Select(g => new FlowPeriod
           {
@@ -483,11 +507,16 @@ public sealed class AnalyticsService : IAnalyticsService
         IQueryable<Ticket> closed,
         AnalyticsDashboardRequest request,
         DateTime referenceTime,
+        string periodTimeZone,
         List<DataQualityWarning> warnings,
         CancellationToken ct)
     {
         var ticketsCreatedByReference = closed.Where(t => t.DateCreation <= referenceTime);
-        var query = ApplySnapshotFilters(ticketsCreatedByReference, request, includeAgent: true)
+        var query = ApplySnapshotFilters(
+                ticketsCreatedByReference,
+                request,
+                includeAgent: true,
+                includeDateRange: false)
             .Where(t =>
                 t.DateFermeture.HasValue &&
                 t.DateFermeture >= t.DateCreation &&
@@ -495,7 +524,11 @@ public sealed class AnalyticsService : IAnalyticsService
         if (request.From.HasValue) query = query.Where(t => t.DateFermeture >= request.From);
         if (request.To.HasValue) query = query.Where(t => t.DateFermeture < request.To);
         var rows = await query.Select(t => new { t.DateCreation, DateFermeture = t.DateFermeture!.Value }).ToListAsync(ct);
-        var invalidQuery = ApplySnapshotFilters(ticketsCreatedByReference, request, includeAgent: true)
+        var invalidQuery = ApplySnapshotFilters(
+                ticketsCreatedByReference,
+                request,
+                includeAgent: true,
+                includeDateRange: false)
             .Where(t => !t.DateFermeture.HasValue || t.DateFermeture < t.DateCreation);
         if (request.From.HasValue)
             invalidQuery = invalidQuery.Where(t => !t.DateFermeture.HasValue || t.DateFermeture >= request.From);
@@ -504,7 +537,7 @@ public sealed class AnalyticsService : IAnalyticsService
         var invalid = await invalidQuery.CountAsync(ct);
         if (invalid > 0) warnings.Add(Warning("INVALID_RESOLUTION_ROW", "CH-06", invalid));
         var granularity = (request.Granularity ?? "month").ToLowerInvariant();
-        return rows.GroupBy(t => PeriodKey(t.DateFermeture, granularity)).OrderBy(g => g.Key).Select(g =>
+        return rows.GroupBy(t => PeriodKey(t.DateFermeture, granularity, periodTimeZone)).OrderBy(g => g.Key).Select(g =>
         {
             var values = g.Select(t => (t.DateFermeture - t.DateCreation).TotalMinutes).OrderBy(v => v).ToList();
             return new ResolutionPeriod { Period = g.Key, MedianMinutes = Percentile(values, 0.5), MeanMinutes = values.Average(), ClosedCount = values.Count };
@@ -553,14 +586,17 @@ public sealed class AnalyticsService : IAnalyticsService
         return query;
     }
 
-    private static string PeriodKey(DateTime date, string granularity) =>
-        granularity switch
+    private static string PeriodKey(DateTime date, string granularity, string timeZoneName)
+    {
+        var localDate = ReportPeriodHelper.ConvertToLocalTime(date, timeZoneName);
+        return granularity switch
         {
-            "week" => $"{ISOWeek.GetYear(date)}-W{ISOWeek.GetWeekOfYear(date):D2}",
-            "quarter" => $"{date.Year}-Q{((date.Month - 1) / 3) + 1}",
-            "year" => date.Year.ToString(),
-            _ => $"{date:yyyy-MM}"
+            "week" => $"{ISOWeek.GetYear(localDate)}-W{ISOWeek.GetWeekOfYear(localDate):D2}",
+            "quarter" => $"{localDate.Year}-Q{((localDate.Month - 1) / 3) + 1}",
+            "year" => localDate.Year.ToString(),
+            _ => $"{localDate:yyyy-MM}"
         };
+    }
 
     private static double Share(int count, int total) => total == 0 ? 0 : (double)count / total;
 

@@ -332,6 +332,7 @@ public class PredictionsController : ControllerBase
 
     [HttpGet("satisfaction-dashboard")]
     [ProducesResponseType(typeof(SatisfactionDashboardResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status410Gone)]
     public async Task<ActionResult<SatisfactionDashboardResponse>> GetSatisfactionDashboard(
         [FromQuery] SatisfactionTicketQuery? query = null,
         CancellationToken ct = default)
@@ -344,6 +345,14 @@ public class PredictionsController : ControllerBase
         try
         {
             return Ok(await _satisfactionDashboardService.GetAsync(query, ct).ConfigureAwait(false));
+        }
+        catch (DashboardRunUnavailableException exception)
+        {
+            return StatusCode(StatusCodes.Status410Gone, new
+            {
+                error = "DashboardRunUnavailable",
+                message = exception.Message
+            });
         }
         catch (ArgumentOutOfRangeException exception)
         {

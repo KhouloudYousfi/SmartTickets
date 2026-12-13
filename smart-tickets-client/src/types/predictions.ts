@@ -405,6 +405,7 @@ export interface SatisfactionHistoryPoint {
 }
 
 export interface SatisfactionDashboardResponse {
+  dashboardRunId?: string | null;
   totalEligible: number;
   successfulPredictions: number;
   failedPredictions: number;
@@ -466,6 +467,7 @@ export interface SatisfactionPredictionScoreDiagnostics {
 }
 
 export interface SatisfactionTicketQuery {
+  dashboardRunId?: string;
   page?: number;
   pageSize?: number;
   search?: string;

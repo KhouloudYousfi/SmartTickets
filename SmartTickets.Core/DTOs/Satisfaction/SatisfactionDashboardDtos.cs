@@ -23,6 +23,7 @@ public static class SatisfactionBusinessRules
 
 public sealed class SatisfactionDashboardResponse
 {
+    public string? DashboardRunId { get; init; }
     public int TotalEligible { get; init; }
     public int SuccessfulPredictions { get; init; }
     public int FailedPredictions { get; init; }
@@ -162,6 +163,7 @@ public sealed class SatisfactionTicketItem
 
 public sealed class SatisfactionTicketQuery
 {
+    public string? DashboardRunId { get; init; }
     public int Page { get; init; } = 1;
     public int PageSize { get; init; } = SatisfactionBusinessRules.DefaultPageSize;
     public string? Search { get; init; }

@@ -407,6 +407,33 @@ public sealed class AnalyticsServiceTests
     }
 
     [Fact]
+    public async Task Dashboard_ToOnlyRangeIncludesEventsBeforeTheSelectedEnd()
+    {
+        await using var db = CreateContext();
+        var referenceTime = Utc(2026, 4, 15, 12);
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Nouveau, Utc(2026, 3, 15)),
+            Ticket(2, TicketStatus.Nouveau, Utc(2026, 4, 1)),
+            Ticket(3, TicketStatus.Nouveau, referenceTime.AddTicks(1)));
+        await db.SaveChangesAsync();
+
+        var response = await new AnalyticsService(
+                db,
+                timeProvider: new FixedTimeProvider(referenceTime))
+            .GetDashboardAsync(new AnalyticsDashboardRequest
+            {
+                To = Utc(2026, 3, 31),
+                Granularity = "month",
+                Timezone = "UTC"
+            });
+
+        Assert.Null(response.Metadata.From);
+        Assert.Equal(Utc(2026, 4, 1), response.Metadata.To);
+        Assert.Equal(1, response.Kpis.Total);
+        Assert.Equal(1, response.Flow.Sum(period => period.CreatedCount));
+    }
+
+    [Fact]
     public async Task Dashboard_EmptyAndFutureOnlyPopulationsDoNotInventValues()
     {
         var referenceTime = Utc(2026, 3, 10, 12);
@@ -688,7 +715,8 @@ public sealed class AnalyticsServiceTests
         {
             From = from,
             To = to,
-            Granularity = "month"
+            Granularity = "month",
+            Timezone = "UTC"
         });
 
         var period = Assert.Single(response.Flow);
@@ -696,6 +724,105 @@ public sealed class AnalyticsServiceTests
         Assert.Equal(1, period.ClosedCount);
         Assert.Equal(0, period.NetFlow);
         Assert.Equal(1, period.ClosureRate);
+    }
+
+    [Fact]
+    public async Task Flow_DefaultTunisMonthGroupsUtcBoundaryEventIntoJanuary()
+    {
+        await using var db = CreateContext();
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Nouveau, Utc(2024, 12, 31, 23)),
+            Ticket(2, TicketStatus.Nouveau, Utc(2025, 1, 4)));
+        await db.SaveChangesAsync();
+
+        var service = new AnalyticsService(db);
+        var response = await service.GetDashboardAsync(new AnalyticsDashboardRequest
+        {
+        From = new DateTime(2025, 1, 1),
+        To = new DateTime(2025, 1, 31),
+        Granularity = "month"
+        });
+
+        var period = Assert.Single(response.Flow);
+        Assert.Equal("2025-01", period.Period);
+        Assert.Equal(2, period.CreatedCount);
+
+        var utcResponse = await service.GetDashboardAsync(new AnalyticsDashboardRequest
+        {
+            From = new DateTime(2024, 12, 1),
+            To = new DateTime(2024, 12, 31),
+            Granularity = "month",
+            Timezone = "UTC"
+        });
+
+        var utcPeriod = Assert.Single(utcResponse.Flow);
+        Assert.Equal("2024-12", utcPeriod.Period);
+        Assert.Equal(1, utcPeriod.CreatedCount);
+    }
+
+    [Fact]
+    public async Task ResolutionTrend_DefaultTunisMonthGroupsUtcBoundaryClosureIntoJanuary()
+    {
+        await using var db = CreateContext();
+        var referenceTime = Utc(2025, 2, 15, 12);
+        db.Tickets.Add(Ticket(
+            1,
+            TicketStatus.Clos,
+            Utc(2024, 12, 31, 22),
+            Utc(2024, 12, 31, 23),
+            60));
+        await db.SaveChangesAsync();
+
+        var service = new AnalyticsService(db, timeProvider: new FixedTimeProvider(referenceTime));
+        var response = await service.GetDashboardAsync(new AnalyticsDashboardRequest
+            {
+                From = new DateTime(2025, 1, 1),
+                To = new DateTime(2025, 1, 31),
+                Granularity = "month"
+            });
+
+        var period = Assert.Single(response.Resolution);
+        Assert.Equal("2025-01", period.Period);
+        Assert.Equal(1, period.ClosedCount);
+
+        var utcResponse = await service.GetDashboardAsync(new AnalyticsDashboardRequest
+        {
+            From = new DateTime(2024, 12, 1),
+            To = new DateTime(2024, 12, 31),
+            Granularity = "month",
+            Timezone = "UTC"
+        });
+
+        var utcPeriod = Assert.Single(utcResponse.Resolution);
+        Assert.Equal("2024-12", utcPeriod.Period);
+        Assert.Equal(1, utcPeriod.ClosedCount);
+    }
+
+    [Fact]
+    public async Task ResolutionTrend_FiltersByClosureDateNotCreationDate()
+    {
+        await using var db = CreateContext();
+        var referenceTime = Utc(2026, 4, 10, 12);
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Clos, Utc(2026, 2, 20), Utc(2026, 3, 15), 60),
+            Ticket(2, TicketStatus.Clos, Utc(2026, 3, 15), Utc(2026, 4, 2), 60));
+        await db.SaveChangesAsync();
+
+        var response = await new AnalyticsService(
+                db,
+                timeProvider: new FixedTimeProvider(referenceTime))
+            .GetDashboardAsync(new AnalyticsDashboardRequest
+            {
+                From = Utc(2026, 3, 1),
+                To = Utc(2026, 3, 31),
+                Granularity = "month",
+                Timezone = "UTC"
+            });
+
+        var period = Assert.Single(response.Resolution);
+        Assert.Equal("2026-03", period.Period);
+        Assert.Equal(1, period.ClosedCount);
+        Assert.Equal(33120, period.MedianMinutes);
     }
 
     [Fact]
@@ -739,7 +866,8 @@ public sealed class AnalyticsServiceTests
         {
             From = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             To = new DateTime(2025, 1, 31, 23, 59, 59, DateTimeKind.Utc),
-            Granularity = "month"
+            Granularity = "month",
+            Timezone = "UTC"
         });
 
         var period = Assert.Single(response.Flow);

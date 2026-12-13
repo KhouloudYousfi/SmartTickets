@@ -514,6 +514,93 @@ describe('Satisfaction', () => {
     expect(screen.queryByRole('button', { name: /Actualiser/i })).not.toBeInTheDocument();
   });
 
+  it('reuses the dashboard run when requesting another risk-ticket page', async () => {
+    const riskItems = Array.from({ length: 11 }, (_, index) => ({
+      ...dashboard.riskTickets.items[0],
+      ticketId: index + 1,
+      ticketReference: `Ticket ${index + 1}`,
+    }));
+    const predictionDistribution = dashboard.predictionDistribution.map((item) => ({
+      ...item,
+      count: item.level === 'Insatisfait' ? 11 : item.level === 'Neutre' ? 9 : 0,
+      percentage: item.level === 'Insatisfait' ? 55 : item.level === 'Neutre' ? 45 : 0,
+    }));
+    const pageOne: SatisfactionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'snapshot-1',
+      totalEligible: 20,
+      successfulPredictions: 20,
+      predictionPopulationCount: 20,
+      predictionDistribution,
+      riskTicketCount: 11,
+      kpis: {
+        ...dashboard.kpis,
+        ticketsAnalyzed: 20,
+        averagePredictedSatisfaction: 2.95,
+        lowSatisfactionTickets: 11,
+        lowSatisfactionRate: 0.55,
+        atRiskTickets: 11,
+      },
+      distribution: predictionDistribution,
+      scoreDistribution: [
+        { label: '[2.5,3.0)', count: 11, percentage: 55 },
+        { label: '[3.0,3.5)', count: 9, percentage: 45 },
+      ],
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        predictionCount: 20,
+        rawScoreCount: 20,
+        meanRawScore: 2.95,
+        meanDisplayedScore: 2.95,
+        countBelow3: 11,
+        count3ToLessThan4: 9,
+      },
+      riskTickets: {
+        items: riskItems.slice(0, 10),
+        totalCount: 11,
+        page: 1,
+        pageSize: 10,
+        totalPages: 2,
+      },
+    };
+    const pageTwo: SatisfactionDashboardResponse = {
+      ...pageOne,
+      riskTickets: {
+        ...pageOne.riskTickets,
+        items: riskItems.slice(10),
+        page: 2,
+      },
+    };
+    const initialDashboard: SatisfactionDashboardResponse = {
+      ...pageOne,
+      dashboardRunId: 'initial-snapshot',
+      riskTickets: {
+        ...pageOne.riskTickets,
+        items: riskItems,
+        pageSize: 20,
+        totalPages: 1,
+      },
+    };
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockImplementation(async (query) => {
+      if (query?.page === 2) return pageTwo;
+      return query?.pageSize === 10 ? pageOne : initialDashboard;
+    });
+    render(<Satisfaction />);
+
+    const pageSize = await screen.findByLabelText('Taille de page');
+    fireEvent.change(pageSize, { target: { value: '10' } });
+    expect(await screen.findByText(/Page 1 \/ 2/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Page suivante' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+
+    await waitFor(() => {
+      expect(vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls.map(([query]) => query))
+        .toContainEqual(expect.objectContaining({ page: 2 }));
+    });
+    expect(vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls.some(([query]) =>
+      query?.dashboardRunId === 'snapshot-1' && query.page === 2)).toBe(true);
+  });
+
   it('renders forecast values on their target months and removes the partial-month warning message', async () => {
     vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue({
       ...dashboard,

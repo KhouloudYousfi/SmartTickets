@@ -219,6 +219,7 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<ISlaRiskTrendService, SlaRiskTrendService>();
 builder.Services.AddScoped<ISlaPredictionDashboardService, SlaPredictionDashboardService>();
+builder.Services.AddScoped<ISatisfactionDashboardService, SatisfactionDashboardService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IReportDataQueryService, ReportDataQueryService>();
 builder.Services.AddScoped<ReportKpiService>();

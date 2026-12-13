@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using SmartTickets.Core.DTOs.Satisfaction;
 using SmartTickets.Core.DTOs;
@@ -15,21 +16,28 @@ namespace SmartTickets.Infrastructure.Services;
 
 public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 {
+    private static readonly TimeSpan DashboardRunLifetime = TimeSpan.FromMinutes(15);
     private readonly AppDbContext _db;
     private readonly ISatisfactionPredictionService _predictionService;
     private readonly ILogger<SatisfactionDashboardService> _logger;
     private readonly IModelProvider? _modelProvider;
+    private readonly IMemoryCache? _dashboardRunCache;
+    private readonly TimeProvider _timeProvider;
 
     public SatisfactionDashboardService(
         AppDbContext db,
         ISatisfactionPredictionService predictionService,
         ILogger<SatisfactionDashboardService> logger,
-        IModelProvider? modelProvider = null)
+        IModelProvider? modelProvider = null,
+        IMemoryCache? dashboardRunCache = null,
+        TimeProvider? timeProvider = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _predictionService = predictionService ?? throw new ArgumentNullException(nameof(predictionService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _modelProvider = modelProvider;
+        _dashboardRunCache = dashboardRunCache;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<SatisfactionDashboardResponse> GetAsync(
@@ -38,7 +46,33 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
     {
         var normalizedQuery = query ?? new SatisfactionTicketQuery();
         ValidateQuery(normalizedQuery);
-        var now = DateTime.UtcNow;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        if (!string.IsNullOrWhiteSpace(normalizedQuery.DashboardRunId))
+        {
+            if (_dashboardRunCache?.TryGetValue(
+                    $"satisfaction-dashboard-run:{normalizedQuery.DashboardRunId}",
+                    out var cachedObject) != true ||
+                cachedObject is not SatisfactionDashboardRun cachedRun)
+            {
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            if (cachedRun.ExpiresAtUtc <= now)
+            {
+                _dashboardRunCache.Remove($"satisfaction-dashboard-run:{normalizedQuery.DashboardRunId}");
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            if (!string.Equals(
+                    cachedRun.ContextFingerprint,
+                    BuildRunFingerprint(normalizedQuery, cachedRun.AsOfUtc),
+                    StringComparison.Ordinal))
+            {
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            return WithRiskPage(cachedRun.Response, cachedRun.Predictions, normalizedQuery);
+        }
         var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
         var tickets = await _db.Tickets
@@ -193,7 +227,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             historicalChartActuals.Where(item => item.Date!.Value < currentMonthStart).ToArray(),
             currentMonthStart);
 
-        return new SatisfactionDashboardResponse
+        var response = new SatisfactionDashboardResponse
         {
             TotalEligible = tickets.Count,
             SuccessfulPredictions = analyzed,
@@ -257,6 +291,51 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             MedianRecordedSatisfaction = CalculateMedian(recordedNotes),
             RecordedScoreDistribution = BuildRecordedScoreDistribution(recordedNotes)
         };
+        if (_dashboardRunCache is not null)
+        {
+            var runId = Guid.NewGuid().ToString("N");
+            var expiresAtUtc = now.Add(DashboardRunLifetime);
+            _dashboardRunCache.Set(
+                $"satisfaction-dashboard-run:{runId}",
+                new SatisfactionDashboardRun(
+                    response,
+                    predictions,
+                    now,
+                    expiresAtUtc,
+                    BuildRunFingerprint(normalizedQuery, now)),
+                new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = DashboardRunLifetime
+                });
+            return new SatisfactionDashboardResponse
+            {
+                DashboardRunId = runId,
+                TotalEligible = response.TotalEligible,
+                SuccessfulPredictions = response.SuccessfulPredictions,
+                FailedPredictions = response.FailedPredictions,
+                IsPartialResult = response.IsPartialResult,
+                Kpis = response.Kpis,
+                Distribution = response.Distribution,
+                ByCategory = response.ByCategory,
+                ByAgent = response.ByAgent,
+                TrendPoints = response.TrendPoints,
+                ScoreDistribution = response.ScoreDistribution,
+                SatisfactionByPriority = response.SatisfactionByPriority,
+                RiskTickets = response.RiskTickets,
+                ScoreDiagnostics = response.ScoreDiagnostics,
+                ModelPerformance = response.ModelPerformance,
+                ClientTrends = response.ClientTrends,
+                ActualVsPredicted = response.ActualVsPredicted,
+                MonthlyForecast = response.MonthlyForecast,
+                CurrentMonthRecordedObservation = response.CurrentMonthRecordedObservation,
+                RecordedNoteCount = response.RecordedNoteCount,
+                AverageRecordedSatisfaction = response.AverageRecordedSatisfaction,
+                MedianRecordedSatisfaction = response.MedianRecordedSatisfaction,
+                RecordedScoreDistribution = response.RecordedScoreDistribution
+            };
+        }
+
+        return response;
     }
 
     private static bool IsValidPrediction(SatisfactionPredictionResponse prediction) =>
@@ -501,25 +580,27 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
         var totalCount = ordered.Count;
         var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
-        var pageItems = ordered
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(item => new SatisfactionTicketItem
-            {
-                TicketId = item.Ticket.Id,
-                TicketReference = item.Ticket.Titre,
-                Date = item.Ticket.DateCreation,
-                Client = item.Ticket.Client?.RaisonSociale ?? "N/A",
-                Category = GetCategoryName(item.Ticket.CategorieId),
-                Agent = item.Ticket.AgentPrincipal is null ? "Non assigné" : $"{item.Ticket.AgentPrincipal.Prenom} {item.Ticket.AgentPrincipal.Nom}".Trim(),
-                Priority = item.Ticket.Priorite.ToString(),
-                PredictedSatisfaction = item.Prediction.NotePredite,
-                SatisfactionLevel = GetSatisfactionLevel(item.Prediction.NotePredite),
-                Threshold = SatisfactionBusinessRules.LowSatisfactionThreshold,
-                DistanceToThreshold = item.Prediction.NotePredite - SatisfactionBusinessRules.LowSatisfactionThreshold,
-                ActualSatisfaction = item.Prediction.NoteReelle is null ? null : item.Prediction.NoteReelle.Value
-            })
-            .ToList();
+        var pageItems = page > totalPages
+            ? new List<SatisfactionTicketItem>()
+            : ordered
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(item => new SatisfactionTicketItem
+                {
+                    TicketId = item.Ticket.Id,
+                    TicketReference = item.Ticket.Titre,
+                    Date = item.Ticket.DateCreation,
+                    Client = item.Ticket.Client?.RaisonSociale ?? "N/A",
+                    Category = GetCategoryName(item.Ticket.CategorieId),
+                    Agent = item.Ticket.AgentPrincipal is null ? "Non assigné" : $"{item.Ticket.AgentPrincipal.Prenom} {item.Ticket.AgentPrincipal.Nom}".Trim(),
+                    Priority = item.Ticket.Priorite.ToString(),
+                    PredictedSatisfaction = item.Prediction.NotePredite,
+                    SatisfactionLevel = GetSatisfactionLevel(item.Prediction.NotePredite),
+                    Threshold = SatisfactionBusinessRules.LowSatisfactionThreshold,
+                    DistanceToThreshold = item.Prediction.NotePredite - SatisfactionBusinessRules.LowSatisfactionThreshold,
+                    ActualSatisfaction = item.Prediction.NoteReelle is null ? null : item.Prediction.NoteReelle.Value
+                })
+                .ToList();
 
         return new SatisfactionRiskTicketPage
         {
@@ -664,6 +745,58 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
         return monthlyAverages.Count == 0 ? null : monthlyAverages.Average();
     }
+
+    private static string BuildRunFingerprint(SatisfactionTicketQuery query, DateTime asOfUtc) =>
+        string.Join("|",
+            query.PageSize,
+            query.Search?.Trim(),
+            query.SatisfactionLevel?.Trim(),
+            query.Category?.Trim(),
+            query.Agent?.Trim(),
+            query.Priority?.Trim(),
+            query.Sort,
+            query.SortDirection,
+            asOfUtc.ToString("O", CultureInfo.InvariantCulture));
+
+    private static SatisfactionDashboardResponse WithRiskPage(
+        SatisfactionDashboardResponse response,
+        IReadOnlyCollection<SatisfactionOperationalPrediction> predictions,
+        SatisfactionTicketQuery query)
+    {
+        return new SatisfactionDashboardResponse
+        {
+            DashboardRunId = query.DashboardRunId,
+            TotalEligible = response.TotalEligible,
+            SuccessfulPredictions = response.SuccessfulPredictions,
+            FailedPredictions = response.FailedPredictions,
+            IsPartialResult = response.IsPartialResult,
+            Kpis = response.Kpis,
+            Distribution = response.Distribution,
+            ByCategory = response.ByCategory,
+            ByAgent = response.ByAgent,
+            TrendPoints = response.TrendPoints,
+            ScoreDistribution = response.ScoreDistribution,
+            SatisfactionByPriority = response.SatisfactionByPriority,
+            RiskTickets = BuildRiskTickets(predictions, query),
+            ScoreDiagnostics = response.ScoreDiagnostics,
+            ModelPerformance = response.ModelPerformance,
+            ClientTrends = response.ClientTrends,
+            ActualVsPredicted = response.ActualVsPredicted,
+            MonthlyForecast = response.MonthlyForecast,
+            CurrentMonthRecordedObservation = response.CurrentMonthRecordedObservation,
+            RecordedNoteCount = response.RecordedNoteCount,
+            AverageRecordedSatisfaction = response.AverageRecordedSatisfaction,
+            MedianRecordedSatisfaction = response.MedianRecordedSatisfaction,
+            RecordedScoreDistribution = response.RecordedScoreDistribution
+        };
+    }
+
+    private sealed record SatisfactionDashboardRun(
+        SatisfactionDashboardResponse Response,
+        IReadOnlyCollection<SatisfactionOperationalPrediction> Predictions,
+        DateTime AsOfUtc,
+        DateTime ExpiresAtUtc,
+        string ContextFingerprint);
 
     private static double? CalculateMedian(IReadOnlyCollection<int> values)
     {

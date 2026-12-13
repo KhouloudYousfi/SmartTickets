@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type DashboardLoader<T> = (signal: AbortSignal) => Promise<T>;
+export type DashboardRefreshReason = 'load' | 'interval' | 'visibility' | 'manual';
+export type DashboardLoader<T> = (signal: AbortSignal, reason: DashboardRefreshReason) => Promise<T>;
 
 export const DASHBOARD_REFRESH_INTERVALS_MS = {
   analytics: 15_000,
@@ -45,13 +46,15 @@ export function useDashboardRefresh<T>(
   const requestVersionRef = useRef(0);
   const lastUpdatedRef = useRef<number | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
-  const runRef = useRef<(queueIfBusy: boolean) => void>(() => undefined);
+  const pendingReasonRef = useRef<DashboardRefreshReason>('load');
+  const runRef = useRef<(queueIfBusy: boolean, reason: DashboardRefreshReason) => void>(() => undefined);
 
-  const run = useCallback((queueIfBusy: boolean) => {
+  const run = useCallback((queueIfBusy: boolean, reason: DashboardRefreshReason) => {
     if (!mountedRef.current || document.visibilityState === 'hidden') return;
     if (inFlightRef.current) {
       if (queueIfBusy) {
         pendingRef.current = true;
+        pendingReasonRef.current = reason;
       }
       return;
     }
@@ -64,7 +67,7 @@ export function useDashboardRefresh<T>(
     setIsRefreshing(true);
     setError(null);
 
-    void loaderRef.current(controller.signal)
+    void loaderRef.current(controller.signal, reason)
       .then((result) => {
         if (!mountedRef.current || requestVersion !== requestVersionRef.current) return;
         const updatedAt = Date.now();
@@ -88,7 +91,7 @@ export function useDashboardRefresh<T>(
         if (requestVersion === requestVersionRef.current) setIsRefreshing(false);
         if (pendingRef.current) {
           pendingRef.current = false;
-          runRef.current(true);
+          runRef.current(true, pendingReasonRef.current);
         }
       });
   }, []);
@@ -105,7 +108,7 @@ export function useDashboardRefresh<T>(
     const startTimers = () => {
       if (interval !== undefined || document.visibilityState === 'hidden') return;
       interval = window.setInterval(() => {
-        runRef.current(false);
+        runRef.current(false, 'interval');
       }, refreshIntervalMs);
     };
 
@@ -119,7 +122,7 @@ export function useDashboardRefresh<T>(
 
       startTimers();
       if (lastUpdatedRef.current === null || currentTime - lastUpdatedRef.current >= staleAfterMs) {
-        runRef.current(true);
+        runRef.current(true, 'visibility');
       }
     };
     startTimers();
@@ -180,12 +183,13 @@ export function useDashboardRefresh<T>(
     requestVersionRef.current += 1;
     if (inFlightRef.current) {
       pendingRef.current = true;
+      pendingReasonRef.current = 'load';
       return;
     }
-    runRef.current(true);
+    runRef.current(true, 'load');
   }, [loader]);
 
-  const refresh = useCallback(() => runRef.current(true), []);
+  const refresh = useCallback(() => runRef.current(true, 'manual'), []);
   const isStale = lastUpdated === null || error !== null || now - lastUpdated >= staleAfterMs;
 
   return { data, error, isRefreshing, isStale, lastUpdated, refresh };

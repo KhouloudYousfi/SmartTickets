@@ -277,20 +277,25 @@ export default function Satisfaction() {
   const [sort, setSort] = useState<SatisfactionTicketQuery['sort']>('predictedSatisfaction');
   const [sortDirection, setSortDirection] = useState<SatisfactionTicketQuery['sortDirection']>('asc');
   const [selectedTicket, setSelectedTicket] = useState<SatisfactionTicketItem | null>(null);
+  const [dashboardRunId, setDashboardRunId] = useState<string | undefined>(undefined);
 
   const loadDashboard = useCallback(
-    (signal: AbortSignal) => predictionsApi.getSatisfactionDashboard({
-      page,
-      pageSize,
-      search: debouncedSearch || undefined,
-      satisfactionLevel: satisfactionLevel || undefined,
-      category: category || undefined,
-      agent: agent || undefined,
-      priority: priority || undefined,
-      sort,
-      sortDirection,
-    }, signal),
-    [agent, category, debouncedSearch, page, pageSize, priority, satisfactionLevel, sort, sortDirection],
+    (signal: AbortSignal, reason: 'load' | 'interval' | 'visibility' | 'manual') => {
+      const refreshRun = reason !== 'load';
+      return predictionsApi.getSatisfactionDashboard({
+        page: refreshRun ? 1 : page,
+        pageSize,
+        search: debouncedSearch || undefined,
+        satisfactionLevel: satisfactionLevel || undefined,
+        category: category || undefined,
+        agent: agent || undefined,
+        priority: priority || undefined,
+        sort,
+        sortDirection,
+        dashboardRunId: refreshRun ? undefined : dashboardRunId,
+      }, signal);
+    },
+    [agent, category, dashboardRunId, debouncedSearch, page, pageSize, priority, satisfactionLevel, sort, sortDirection],
   );
   const {
     data: dashboard,
@@ -302,12 +307,23 @@ export default function Satisfaction() {
   });
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    if (dashboard?.dashboardRunId && dashboard.dashboardRunId !== dashboardRunId) {
+      setDashboardRunId(dashboard.dashboardRunId);
+    }
+  }, [dashboard, dashboardRunId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDashboardRunId(undefined);
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [search]);
 
   const updateFilter = (setter: (value: string) => void, value: string) => {
     setter(value);
+    setDashboardRunId(undefined);
     setPage(1);
   };
 
@@ -767,21 +783,21 @@ export default function Satisfaction() {
               </label>
               <label className="text-xs text-gray-400">
                 Trier par
-                <select value={sort} onChange={(event) => { setSort(event.target.value as SatisfactionTicketQuery['sort']); setPage(1); }} className={filterControlClass}>
+                <select value={sort} onChange={(event) => { setDashboardRunId(undefined); setSort(event.target.value as SatisfactionTicketQuery['sort']); setPage(1); }} className={filterControlClass}>
                   <option value="predictedSatisfaction">Satisfaction prédite</option>
                   <option value="date">Date</option>
                 </select>
               </label>
               <label className="text-xs text-gray-400">
                 Ordre
-                <select value={sortDirection} onChange={(event) => { setSortDirection(event.target.value as SatisfactionTicketQuery['sortDirection']); setPage(1); }} className={filterControlClass}>
+                <select value={sortDirection} onChange={(event) => { setDashboardRunId(undefined); setSortDirection(event.target.value as SatisfactionTicketQuery['sortDirection']); setPage(1); }} className={filterControlClass}>
                   <option value="asc">Croissant</option>
                   <option value="desc">Décroissant</option>
                 </select>
               </label>
               <label className="text-xs text-gray-400">
                 Taille de page
-                <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className={filterControlClass}>
+                <select value={pageSize} onChange={(event) => { setDashboardRunId(undefined); setPageSize(Number(event.target.value)); setPage(1); }} className={filterControlClass}>
                   {[10, 20, 50, 100].map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
               </label>
