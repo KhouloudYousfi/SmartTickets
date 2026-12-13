@@ -38,11 +38,13 @@ CORS HTTPS publiques configurées. Les originaux locaux sont refusés hors
 
 Les fonctionnalités principales présentes dans le code comprennent :
 
-- Prédiction du risque SLA et de la satisfaction avec ML.NET.
-- Priorisation des tickets par TOPSIS et tableaux de bord analytiques et décisionnels.
+- **ANTICIPATION** : prédiction du risque SLA et de la satisfaction, priorisation des tickets par TOPSIS.
+- **PILOTAGE** : tableaux de bord analytiques et indicateurs décisionnels.
 - Gestion du cycle de vie des tickets et génération de rapports existants.
 - Authentification locale; Microsoft Entra ID est facultatif et désactivé par défaut.
 - Client React/Vite et API ASP.NET Core organisés en projets distincts.
+
+Le classement TOPSIS est une aide à la décision; la validité métier de ses critères, poids et directions reste à confirmer par les responsables métier.
 
 Les résultats de prédiction dépendent des artefacts canoniques et de leurs métadonnées. Le comportement en cas d'artefact manquant ou incompatible est décrit dans la section [Modèles ML](#modèles-ml).
 
@@ -186,7 +188,6 @@ variables d'environnement, sans valeur secrète dans ce fichier:
 | `SMARTTICKETS_JWT_SECRET` | Clé JWT, requise, au moins 32 octets UTF-8 |
 | `SMARTTICKETS_JWT_ISSUER` / `SMARTTICKETS_JWT_AUDIENCE` | Émetteur et audience JWT (valeurs par défaut définies par l'application) |
 | `SMARTTICKETS_JWT_ACCESS_MINUTES` | Durée du jeton d'accès, de 1 à 60 minutes |
-| `Auth__RestrictedDomain` | Restriction facultative du domaine des adresses lors du provisionnement local; le domaine ne prouve ni l'autorisation de la personne ni la propriété de l'adresse. |
 | `AzureAd__Enabled` | Microsoft Login; `false` par défaut, aucune configuration Entra n'est exigée lorsque désactivé |
 | `SMARTTICKETS_AZUREAD_CLIENT_ID` / `SMARTTICKETS_AZUREAD_TENANT_ID` | IDs publics d'application et de tenant; requis uniquement lorsque Microsoft Login est activé |
 | `AzureAd__InstanceMode` | `SingleInstance` ou `MultiInstance`; requis hors développement si Microsoft Login est activé. Le mode multi-instance est refusé tant qu'un cache de rejeu partagé n'est pas intégré |
@@ -208,39 +209,11 @@ npm run dev
 ```
 Ouvrez l'adresse indiquée par Vite (habituellement `http://localhost:5173`). Le client utilise `VITE_API_URL` (par défaut `http://localhost:5177/api`). Microsoft Login reste masqué sans opt-in et IDs Entra valides; n'activez pas ces paramètres tant que l'entreprise n'a pas fourni son tenant et son inscription d'application. Aucun secret ne doit être placé dans les variables `VITE_*`.
 
-### Provisionnement local des comptes
+### Inscription et authentification
 
-SmartTickets n'expose aucune route d'auto-inscription. Tous les utilisateurs autorisés ont les mêmes droits applicatifs; il n'existe pas de rôle `Admin` ni de privilège accordé selon l'adresse e-mail. L'authentification locale n'accepte que les comptes actifs et vérifiés. Chaque requête protégée revalide en base que le compte existe et reste actif; les comptes locaux doivent aussi rester vérifiés. Une désactivation ou le retrait de la vérification bloque immédiatement les JWT déjà émis. Un changement de mot de passe révoque les jetons de renouvellement, mais les JWT déjà émis restent valides jusqu'à leur expiration, configurée entre 1 et 60 minutes.
+Tous les utilisateurs autorisés ont les mêmes droits applicatifs; il n'existe pas de rôle `Admin` ni de privilège accordé selon l'adresse e-mail. SmartTickets propose une inscription locale publique via `POST /api/auth/register`. L'inscription crée un compte local actif (`IsActive=true`), avec `IsEmailVerified=false`, et ouvre immédiatement une session. Dans les flux d'authentification maintenus, `IsEmailVerified` signale le lien Microsoft; ce n'est pas une vérification d'adresse ordinaire et ce champ ne conditionne pas l'accès.
 
-Le provisionnement est une opération locale réservée à l'opérateur. Avant d'exécuter l'outil, configurez `ConnectionStrings__DefaultConnection` dans l'environnement local protégé vers la base autorisée. Avant tout accès à la base, l'outil affiche le serveur et le nom de la base configurés et exige une confirmation explicite `YES`. L'outil ne reçoit ni mot de passe utilisateur ni chaîne de connexion en arguments. N'inscrivez aucune valeur sensible dans Git ou les journaux. Le premier compte et les comptes autorisés suivants se créent avec la même commande :
-
-```powershell
-dotnet run --project tools\account_provisioning\SmartTickets.AccountProvisioning.csproj -- provision
-```
-
-La commande demande l'e-mail, le nom, le prénom, deux saisies masquées du mot de passe, puis des confirmations distinctes de l'autorisation de la personne et de la vérification de son adresse par un canal de confiance. Elle stocke un hash BCrypt. La restriction facultative `Auth__RestrictedDomain` ne remplace jamais ces confirmations.
-
-Chaque requête portant un JWT vérifie aussi en base que le compte existe toujours et est actif; les comptes locaux doivent demeurer vérifiés. Une erreur de lecture SQL fait échouer la validation: le jeton n'est pas accepté.
-
-Pour examiner les comptes en attente sans les activer :
-
-```powershell
-dotnet run --project tools\account_provisioning\SmartTickets.AccountProvisioning.csproj -- list-pending
-```
-
-Après vérification de l'identité, de l'autorisation et de l'adresse, l'opérateur peut approuver explicitement un compte en attente; la commande exige un nouveau mot de passe et ne fait pas confiance à celui fourni lors de l'inscription historique :
-
-```powershell
-dotnet run --project tools\account_provisioning\SmartTickets.AccountProvisioning.csproj -- approve-pending
-```
-
-Pour remplacer de manière contrôlée le mot de passe d'un compte local actif et vérifié, notamment un ancien compte dont le secret n'est pas un hash BCrypt valide; l'opération révoque les refresh tokens et invalide aussi les JWT d'accès déjà émis :
-
-```powershell
-dotnet run --project tools\account_provisioning\SmartTickets.AccountProvisioning.csproj -- reset-password
-```
-
-Microsoft Entra reste désactivé par défaut et différé jusqu'à approbation et configuration ITANIS. Une identité Microsoft inconnue n'est jamais provisionnée automatiquement; la liaison exige un compte local déjà approuvé.
+Chaque requête protégée vérifie que le compte existe et est actif. La désactivation empêche donc l'utilisation des Access JWT déjà émis; une modification de `IsEmailVerified` seule ne les révoque pas. La déconnexion (`POST /api/auth/logout`) révoque le Refresh Token présenté et supprime son cookie. Elle ne révoque pas l'Access JWT déjà émis : tant que le compte reste actif, celui-ci demeure valable jusqu'à son expiration.
 
 ### Ticket lifecycle facultatif
 

@@ -13,8 +13,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.ML", "SmartTic
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.Tests", "SmartTickets.Tests\SmartTickets.Tests.csproj", "{659424D3-E611-491B-8E24-95A11B3223E5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartTickets.AccountProvisioning", "tools\account_provisioning\SmartTickets.AccountProvisioning.csproj", "{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -44,9 +42,5 @@ Global
 		{659424D3-E611-491B-8E24-95A11B3223E5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{659424D3-E611-491B-8E24-95A11B3223E5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{659424D3-E611-491B-8E24-95A11B3223E5}.Release|Any CPU.Build.0 = Release|Any CPU
-		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{D8AF5A6B-E51A-4C8D-88D1-C8D2F793DE4D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
