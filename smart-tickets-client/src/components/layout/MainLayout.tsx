@@ -3,10 +3,13 @@ import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, List, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
+import { useTheme } from '../../contexts/ThemeContext';
 import { LinkMicrosoftAccountButton } from '../auth/LinkMicrosoftAccountButton';
 import { GridCanvas } from './GridCanvas';
 import HeaderNotifications from './HeaderNotifications';
 import type { CriticalPriorityNotificationTicket } from '../../types/slaPrediction';
+import { SmartTicketsWordmark } from '../brand/SmartTicketsWordmark';
+import { ThemeToggleButton } from '../common/ThemeToggleButton';
 
 type Module = 'predictif' | 'analytics';
 type PageSection = { id: string; label: string };
@@ -156,6 +159,7 @@ function PageContentTransition() {
 
 export function MainLayout() {
   const { user, logout }  = useAuth();
+  const { theme } = useTheme();
   const location    = useLocation();
   const navigate    = useNavigate();
   const mod: Module = location.pathname.startsWith('/analytics') ? 'analytics' : 'predictif';
@@ -224,57 +228,58 @@ export function MainLayout() {
   const isReportRoute = location.pathname === '/analytics/report';
 
   return (
-    <div className={`text-text-primary font-body-md min-h-screen flex flex-col overflow-x-clip ${isReportRoute ? 'report-print-layout' : ''}`}>
-      <GridCanvas />
+    <div className={`app-shell text-text-primary font-body-md min-h-screen flex flex-col overflow-x-clip ${isReportRoute ? 'report-print-layout' : ''}`}>
+      {(isReportRoute || theme === 'dark') && <GridCanvas />}
 
       {/* Wrapping layer for the whole UI to ensure it stays above the WebGL background */}
       <div className="relative z-10 flex flex-col flex-1">
         {/* HEADER */}
-      <header className="sticky left-0 right-0 top-0 z-50 flex h-[112px] w-full flex-wrap content-center items-center justify-between gap-x-2 gap-y-1 rounded-b-2xl border-x border-b border-white/10 bg-[#0A0A0A]/95 px-3 backdrop-blur-[20px] sm:h-16 sm:flex-nowrap sm:gap-2 sm:px-4 md:px-xl">
+      <header className="theme-glass-chrome sticky left-0 right-0 top-0 z-50 flex h-[112px] w-full flex-wrap content-center items-center justify-between gap-x-2 gap-y-1 rounded-b-2xl border-x border-b border-white/10 bg-[#0A0A0A]/95 px-3 backdrop-blur-[20px] sm:h-16 sm:flex-nowrap sm:gap-2 sm:px-4 md:px-xl">
 
         {/* Left: Logo */}
         <div className="order-1 flex min-w-0 shrink-0 items-center gap-1 sm:gap-sm">
-          <img src="/logo_smart_tickets.png"
+          <img src="/smart-tickets-icone.png"
                alt="Smart Tickets Logo"
                className="h-7 w-7 rounded-lg object-contain sm:h-9 sm:w-9" />
           <h1 className="whitespace-nowrap font-h1 text-[15px] font-bold uppercase leading-none tracking-tighter sm:text-[20px]">
-            <span className="text-white">SMART</span> <span className="text-primary">TICKETS</span>
+            <SmartTicketsWordmark />
           </h1>
         </div>
 
         {/* Center: Module Switcher */}
-        <div className="order-3 relative isolate flex w-full min-w-0 items-center rounded-full border border-white/10 bg-[#0A0A0A]/90 p-1 shadow-inner backdrop-blur-md sm:order-2 sm:w-auto">
-          <span aria-hidden="true" className={`absolute bottom-1 top-1 w-[calc(50%-4px)] rounded-full bg-primary shadow-[0_2px_8px_rgba(240,90,40,0.28)] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${mod === 'analytics' ? 'translate-x-full' : 'translate-x-0'}`} />
+        <div className="theme-glass-chrome order-3 relative isolate flex w-full min-w-0 items-center rounded-full border border-white/10 bg-[#0A0A0A]/90 p-1 shadow-inner backdrop-blur-md sm:order-2 sm:w-auto">
+          <span aria-hidden="true" className={`module-switch-indicator absolute bottom-1 top-1 w-[calc(50%-4px)] rounded-full bg-primary shadow-[0_2px_8px_rgba(240,90,40,0.28)] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${mod === 'analytics' ? 'translate-x-full' : 'translate-x-0'}`} />
           <button id="module-predictif" onClick={() => switchModule('predictif')} aria-pressed={mod === 'predictif'}
             aria-label="Anticipation"
-            className={`relative z-10 flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 font-label-caps text-[10px] uppercase tracking-wide transition-[color,transform] duration-300 active:scale-[0.98] motion-reduce:transition-none sm:px-4 sm:text-[12px] md:px-6 ${mod === 'predictif' ? 'text-white' : 'text-white/60 hover:text-white'}`}>
+            className={`relative z-10 flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 font-label-caps text-[10px] uppercase tracking-wide transition-[color,transform] duration-300 active:scale-[0.98] motion-reduce:transition-none sm:px-4 sm:text-[12px] md:px-6 ${mod === 'predictif' ? 'text-text-primary' : 'text-text-secondary hover:text-primary'}`}>
             <span className="sm:hidden">ANTICIPATION</span><span className="hidden sm:inline">ANTICIPATION</span>
           </button>
           <button id="module-analytics" onClick={() => switchModule('analytics')} aria-pressed={mod === 'analytics'}
             aria-label="Pilotage"
-            className={`relative z-10 flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 font-label-caps text-[10px] uppercase tracking-wide transition-[color,transform] duration-300 active:scale-[0.98] motion-reduce:transition-none sm:px-4 sm:text-[12px] md:px-6 ${mod === 'analytics' ? 'text-white' : 'text-white/60 hover:text-white'}`}>
+            className={`relative z-10 flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-3 py-1.5 font-label-caps text-[10px] uppercase tracking-wide transition-[color,transform] duration-300 active:scale-[0.98] motion-reduce:transition-none sm:px-4 sm:text-[12px] md:px-6 ${mod === 'analytics' ? 'text-text-primary' : 'text-text-secondary hover:text-primary'}`}>
             PILOTAGE
           </button>
         </div>
 
         {/* Right: Global Actions */}
-        <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3 sm:gap-md">
+        <div className="order-2 flex shrink-0 items-center gap-1 sm:order-3 sm:gap-md">
           <button
             type="button"
             onClick={() => window.location.reload()}
             aria-label="Actualiser la page"
             title="Actualiser la page"
-            className="group flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-gray-300 transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="header-tool-button group flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-gray-300 transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <RefreshCw aria-hidden="true" className="h-4 w-4 transition-[transform,color] duration-300 group-hover:rotate-180 group-hover:text-primary motion-reduce:transition-none" />
           </button>
+          {!isReportRoute && <ThemeToggleButton className="header-tool-button" />}
           <HeaderNotifications
             onSelectTicket={(ticket: CriticalPriorityNotificationTicket) => navigate('/predictif/priorisation', {
               state: { criticalNotification: ticket },
             })}
           />
           <div className="flex items-center gap-sm">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full border border-primary/40 bg-[#141414]">
+            <div className="theme-icon-surface flex h-8 w-8 items-center justify-center rounded-full border border-primary/40 bg-[#141414]">
               <span className="material-symbols-outlined text-[18px] text-primary">person</span>
             </div>
           </div>
@@ -293,7 +298,7 @@ export function MainLayout() {
 
         {/* Sidebar */}
         <aside id="sidebar"
-          className={`sticky top-[88px] ml-3 hidden shrink-0 ${isCollapsed ? 'w-20' : 'w-[260px]'} h-[calc(100vh-100px)] rounded-2xl border border-white/10 bg-[#0A0A0A]/95 py-lg lg:flex flex-col z-40 overflow-visible transition-[width] duration-300`}>
+          className={`theme-glass-chrome sticky top-[88px] ml-3 hidden shrink-0 ${isCollapsed ? 'w-20' : 'w-[260px]'} h-[calc(100vh-100px)] rounded-2xl border border-white/10 bg-[#0A0A0A]/95 py-lg lg:flex flex-col z-40 overflow-visible transition-[width] duration-300`}>
 
           <div className={`mb-4 flex items-center ${isCollapsed ? 'justify-center px-2' : 'px-lg'}`}>
             <span id="sidebar-module-label" className={`font-label-caps text-[10px] uppercase tracking-[0.15em] text-primary/60 ${isCollapsed ? 'lg:sr-only' : ''}`}>
@@ -342,7 +347,7 @@ export function MainLayout() {
                         <ChevronDown
                           aria-hidden="true"
                           size={16}
-                          className={`ml-auto shrink-0 transition-transform duration-200 ${sectionsExpanded ? 'rotate-180 text-primary' : 'text-white/60'}`}
+                          className={`ml-auto shrink-0 transition-transform duration-200 ${sectionsExpanded ? 'rotate-180 text-primary' : 'text-text-secondary'}`}
                         />
                       )}
                       {isCollapsed && (
@@ -361,8 +366,8 @@ export function MainLayout() {
                             href={`#${section.id}`}
                             aria-current={activeSectionId === section.id ? 'location' : undefined}
                             onClick={() => setActiveSectionId(section.id)}
-                            className={`relative rounded-md px-2 py-1.5 text-xs leading-4 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                              activeSectionId === section.id ? 'bg-white/[.08] text-white' : 'text-gray-400'
+                            className={`relative rounded-md px-2 py-1.5 text-xs leading-4 transition-colors hover:bg-orange-500/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                              activeSectionId === section.id ? 'bg-orange-500/10 text-primary' : 'text-gray-400'
                             }`}
                           >
                             {activeSectionId === section.id && <span aria-hidden="true" className="absolute -left-[16px] top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary" />}
@@ -384,7 +389,7 @@ export function MainLayout() {
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? 'Déployer le menu' : 'Réduire le menu'}
             title={isCollapsed ? 'Déployer le menu' : 'Réduire le menu'}
-            className="absolute right-0 top-3 z-50 hidden h-8 w-8 translate-x-1/2 items-center justify-center rounded-full border border-white/10 bg-[#0A0A0A] text-primary transition-colors hover:bg-[#141414] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:flex"
+            className="theme-round-control absolute right-0 top-3 z-50 hidden h-8 w-8 translate-x-1/2 items-center justify-center rounded-full border border-white/10 bg-[#0A0A0A] text-primary transition-colors hover:bg-[#141414] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:flex"
           >
             {isCollapsed
               ? <ChevronRight aria-hidden="true" size={16} />
@@ -393,9 +398,9 @@ export function MainLayout() {
         </aside>
 
         {isMobileViewport && (
-          <nav aria-label="Navigation mobile" className="fixed bottom-3 left-1/2 z-50 grid h-[70px] w-[calc(100%-1.5rem)] max-w-[560px] -translate-x-1/2 grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0A0A0A]/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
+          <nav aria-label="Navigation mobile" className="theme-glass-chrome fixed bottom-3 left-1/2 z-50 grid h-[70px] w-[calc(100%-1.5rem)] max-w-[560px] -translate-x-1/2 grid-cols-4 gap-1 rounded-2xl border border-white/10 bg-[#0A0A0A]/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
             {activePage.sections.length > 0 && (
-              <div id="mobile-page-sections" role="region" aria-label={`Sommaire de ${activePage.label}`} hidden={!isMobileSectionsOpen} className={`absolute bottom-full left-0 right-0 mb-2 max-h-[50vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0A0A0A]/[.98] p-3 shadow-2xl backdrop-blur-xl ${isMobileSectionsOpen ? 'sidebar-sections-enter' : ''}`}>
+              <div id="mobile-page-sections" role="region" aria-label={`Sommaire de ${activePage.label}`} hidden={!isMobileSectionsOpen} className={`theme-glass-chrome absolute bottom-full left-0 right-0 mb-2 max-h-[50vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0A0A0A]/[.98] p-3 shadow-2xl backdrop-blur-xl ${isMobileSectionsOpen ? 'sidebar-sections-enter' : ''}`}>
                 <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">{activePage.label}</p>
                 <nav aria-label={`Sommaire de ${activePage.label}`} className="flex flex-col gap-1">
                   {activePage.sections.map((section) => (
@@ -408,8 +413,8 @@ export function MainLayout() {
                       }}
                       aria-current={activeSectionId === section.id ? 'location' : undefined}
                       onFocus={() => setActiveSectionId(section.id)}
-                      className={`relative rounded-lg px-3 py-2 text-sm transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                        activeSectionId === section.id ? 'bg-white/[.08] text-white' : 'text-gray-300'
+                      className={`relative rounded-lg px-3 py-2 text-sm transition-colors hover:bg-orange-500/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        activeSectionId === section.id ? 'bg-orange-500/10 text-primary' : 'text-gray-300'
                       }`}
                     >
                       {activeSectionId === section.id && <span aria-hidden="true" className="absolute left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary" />}

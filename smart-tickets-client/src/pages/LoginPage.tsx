@@ -3,6 +3,8 @@ import { useAuth } from '../hooks/useAuth';
 import { AuthBackground } from '../components/auth/AuthBackground';
 import { LoginForm } from '../components/auth/LoginForm';
 import { RegisterForm } from '../components/auth/RegisterForm';
+import { SmartTicketsWordmark } from '../components/brand/SmartTicketsWordmark';
+import { ThemeToggleButton } from '../components/common/ThemeToggleButton';
 
 /**
  * LoginPage — Page d'authentification ITANIS
@@ -19,12 +21,14 @@ export default function LoginPage() {
 
   const toggleView = (view: 'login' | 'register') => {
     navigate(view === 'register' ? '/register' : '/login');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', color: 'white', overflowY: 'auto', fontFamily: 'Roboto, sans-serif', position: 'relative' }}>
+    <div className="login-page" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', color: 'var(--theme-text)', overflowY: 'auto', fontFamily: 'Roboto, sans-serif', position: 'relative' }}>
       {/* Background ITANIS animé */}
       <AuthBackground />
+      <ThemeToggleButton className="login-theme-toggle" />
 
       {/* Zone de contenu — centrage vertical + horizontal */}
       <div style={{
@@ -42,8 +46,8 @@ export default function LoginPage() {
           {/* Logo Area */}
           <div style={{ marginBottom: '24px', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
             <img
-              src="/logo_smart_tickets.png"
-              alt="SMART TICKETS Logo"
+              src="/smart-tickets-icone.png"
+              alt="SmartTickets"
               style={{ height: '60px', width: 'auto', objectFit: 'contain', marginBottom: '16px', filter: 'drop-shadow(0 0 15px rgba(240,90,40,0.3))' }}
               onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
             />
@@ -56,17 +60,15 @@ export default function LoginPage() {
               display: 'flex',
               justifyContent: 'center',
               textAlign: 'center',
-              gap: '8px',
               margin: 0,
               lineHeight: 1.2,
             }}>
-              <span style={{ color: 'white' }}>SMART</span>
-              <span style={{ color: '#F05A28' }}>TICKETS</span>
+              <SmartTicketsWordmark />
             </h1>
             <p style={{
               fontFamily: 'Roboto, sans-serif',
               fontSize: '12px',
-              color: '#A0A0A0',
+              color: 'var(--theme-muted)',
               marginTop: '8px',
               letterSpacing: '0.2em',
               textTransform: 'uppercase',
@@ -90,8 +92,8 @@ export default function LoginPage() {
 
       {/* Footer */}
       <footer style={{ width: '100%', padding: '32px 16px', textAlign: 'center', opacity: 0.7, position: 'relative', zIndex: 10 }}>
-        <p style={{ fontFamily: 'Roboto Mono, monospace', fontSize: '13px', color: '#A0A0A0', margin: 0 }}>
-          © 2026 ITANIS — SMART TICKETS
+        <p style={{ fontFamily: 'Roboto Mono, monospace', fontSize: '13px', color: 'var(--theme-muted)', margin: 0 }}>
+          © 2026 ITANIS — <SmartTicketsWordmark />
         </p>
       </footer>
     </div>

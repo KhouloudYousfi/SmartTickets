@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTheme } from '../../contexts/ThemeContext';
 
 export interface HeatmapRow {
   key: string;
@@ -27,6 +28,7 @@ export default function InteractivePriorityHeatmap({
   rowLabel,
   emptyMessage = 'Aucune donnée disponible.',
 }: InteractivePriorityHeatmapProps) {
+  const { theme } = useTheme();
   const [selected, setSelected] = useState<{ row: HeatmapRow; column: HeatmapRow } | null>(null);
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -63,13 +65,24 @@ export default function InteractivePriorityHeatmap({
                 const cellIndex = rowIndex * columns.length + columnIndex;
                 const selectedCell = selected?.row.key === row.key && selected.column.key === column.key;
                 const intensity = max > 0 ? count / max : 0;
-                const backgroundColor = count === 0
-                  ? '#171717'
-                  : intensity >= 0.67
-                    ? '#f05a28'
-                    : intensity >= 0.34
-                      ? '#a93613'
-                      : '#54200f';
+                const backgroundColor = theme === 'light'
+                  ? count === 0
+                    ? '#eee5d9'
+                    : intensity >= 0.67
+                      ? '#e9b18f'
+                      : intensity >= 0.34
+                        ? '#f0cdb5'
+                        : '#f6e2d1'
+                  : count === 0
+                    ? '#28231f'
+                    : intensity >= 0.67
+                      ? '#f05a28'
+                      : intensity >= 0.34
+                        ? '#a93613'
+                        : '#54200f';
+                const foregroundColor = theme === 'light' || intensity >= 0.67
+                  ? '#514233'
+                  : '#f5e9dd';
                 return (
                   <button
                     key={`${row.key}-${column.key}`}
@@ -77,9 +90,11 @@ export default function InteractivePriorityHeatmap({
                     aria-label={`${row.label}, ${column.label}: ${count}`}
                     aria-pressed={selectedCell}
                     onClick={() => setSelected({ row, column })}
-                    className={`heatmap-cell-reveal flex min-h-10 items-center justify-center rounded-lg border text-sm font-semibold text-white transition-colors duration-200 hover:border-orange-500 ${selectedCell ? 'border-orange-500 ring-2 ring-orange-500/40' : 'border-white/5'}`}
+                    className={`heatmap-cell-reveal flex min-h-10 items-center justify-center rounded-lg border text-sm font-semibold transition-colors duration-200 hover:border-orange-500 ${selectedCell ? 'border-orange-500 ring-2 ring-orange-500/40' : 'border-white/5'}`}
                     style={{
                       backgroundColor,
+                      color: foregroundColor,
+                      borderColor: selectedCell ? undefined : 'var(--theme-border)',
                       animationDelay: `${cellIndex * 45}ms`,
                     }}
                     title={`${row.label} · ${column.label} · ${count} ticket(s)`}

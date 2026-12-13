@@ -57,12 +57,12 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
       <div>
         <label className="field-label" htmlFor="login-email">Adresse email</label>
         <div style={{ position: 'relative' }}>
-          <span className="material-symbols-outlined" style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: '#A0A0A0', pointerEvents: 'none', fontSize: '20px' }}>mail</span>
+          <span className="material-symbols-outlined" style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--theme-muted)', pointerEvents: 'none', fontSize: '20px' }}>mail</span>
           <input
             id="login-email"
             type="email"
             className={`input-field ${emailError ? 'input-has-error' : ''}`}
-            placeholder="name@example.com"
+            placeholder="vous@exemple.com"
             value={email}
             onChange={e => { setEmail(e.target.value); if (touched.email && validateEmail(e.target.value)) setTouched(t => ({ ...t, email: false })); }}
             onBlur={() => setTouched(t => ({ ...t, email: true }))}
@@ -76,7 +76,7 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
       <div>
         <label className="field-label" htmlFor="login-password">Mot de passe</label>
         <div style={{ position: 'relative' }}>
-          <span className="material-symbols-outlined" style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: '#A0A0A0', pointerEvents: 'none', fontSize: '20px' }}>lock</span>
+          <span className="material-symbols-outlined" style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--theme-muted)', pointerEvents: 'none', fontSize: '20px' }}>lock</span>
           <input
             id="login-password"
             type={showPassword ? 'text' : 'password'}
@@ -90,7 +90,7 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            style={{ position: 'absolute', right: '16px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#A0A0A0', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}
+            style={{ position: 'absolute', right: '16px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--theme-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}
             tabIndex={-1}
           >
             <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>
@@ -105,7 +105,7 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
           <input type="checkbox" className="custom-checkbox" />
-          <span style={{ fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: '#A0A0A0' }}>Se souvenir de moi</span>
+          <span style={{ fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: 'var(--theme-muted)' }}>Se souvenir de moi</span>
         </label>
       </div>
 
