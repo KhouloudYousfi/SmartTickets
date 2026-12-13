@@ -429,8 +429,12 @@ select option:hover {
     color: #fff !important;
   }
 
-  .report-title-smart { color: #fff !important; }
-  .report-title-tickets { color: #F05A28 !important; }
+  .report-cover-wordmark {
+    display: block;
+    width: 18mm;
+    max-width: 100%;
+    height: auto;
+  }
 
   .report-cover h2 {
     margin: 0;
@@ -476,6 +480,12 @@ select option:hover {
   .report-toc {
     padding: 18mm 18mm;
     background: transparent;
+  }
+
+  .report-toc-wordmark {
+    display: block;
+    width: 8mm;
+    height: auto;
   }
 
   .report-toc h1 {
@@ -840,14 +850,6 @@ select option:hover {
   .report-print-document .report-cover .report-brand-row,
   .report-print-document .report-cover .report-brand-row * {
     color: #FFFFFF !important;
-  }
-
-  .report-print-document .report-cover .report-title-smart {
-    color: #FFFFFF !important;
-  }
-
-  .report-print-document .report-cover .report-title-tickets {
-    color: #F05A28 !important;
   }
 
   .report-print-document .report-cover .report-cover-meta dt,

@@ -91,8 +91,14 @@ public sealed class NarrativeScenarioAcceptanceTests
         });
     }
 
-    [Fact]
-    public void Current_sla_risk_emits_two_non_normative_reviews_and_linked_steps()
+    [Theory]
+    [InlineData(30, 59, "MATERIAL_EXPOSURE")]
+    [InlineData(40, 59, "HIGH_EXPOSURE")]
+    [InlineData(40, 60, "CRITICAL_DOMINANT")]
+    public void Current_sla_risk_selects_one_expected_state_without_suppressing_other_states(
+        double rate,
+        int criticalShare,
+        string expectedState)
     {
         var finding = new ReportFindingDto
         {
@@ -103,35 +109,57 @@ public sealed class NarrativeScenarioAcceptanceTests
             DataNature = "PREDICTED",
             SemanticCategory = "PREDICTIVE_SIGNAL",
             EvidenceIds = ["evidence.current-sla"],
-            Rate = 25,
+            Rate = rate,
             Numerator = 100,
-            SecondaryCount = 60,
+            SecondaryCount = criticalShare,
             FindingState = "MATERIAL_EXPOSURE"
         };
 
         var recommendations = AuthorizedRecommendationService().GenerateFromFindings([finding]);
-        var actions = new ReportActionPlanService().BuildFromCanonicalRecommendations(recommendations, [finding]);
+        var actions = new ReportActionPlanService().BuildFromFindings([finding], recommendations);
 
+        var recommendation = Assert.Single(recommendations);
+        Assert.Equal(expectedState, recommendation.RecommendationState);
+        Assert.Equal(ReportRecommendationDto.HumanReviewClass, recommendation.RecommendationClass);
+        Assert.Contains(finding.Id, recommendation.Id, StringComparison.Ordinal);
+        Assert.Contains(recommendation.RecommendationState, recommendation.Id, StringComparison.Ordinal);
+        Assert.Equal(finding.Id, recommendation.FindingId);
+        var action = Assert.Single(actions);
+        Assert.Equal(recommendation.Id, action.RecommendationId);
+        Assert.Equal(recommendation.Action, action.RecommendedAction);
+        Assert.Equal(recommendation.Objective, action.Objective);
+
+        if (expectedState == "CRITICAL_DOMINANT")
+            Assert.Contains("classées Critique", action.RecommendedAction, StringComparison.Ordinal);
+
+        Assert.Empty(action.Owner);
+        Assert.Empty(action.Horizon);
+        Assert.DoesNotContain("corrective", action.RecommendedAction, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Current_sla_risk_keeps_material_high_and_critical_findings_together()
+    {
+        var findings = new[]
+        {
+            CurrentSlaFinding(rate: 30, criticalShare: 59, state: "MATERIAL_EXPOSURE", id: "finding.material"),
+            CurrentSlaFinding(rate: 40, criticalShare: 59, state: "MATERIAL_EXPOSURE", id: "finding.high"),
+            CurrentSlaFinding(rate: 40, criticalShare: 60, state: "MATERIAL_EXPOSURE", id: "finding.critical")
+        };
+
+        var recommendations = AuthorizedRecommendationService().GenerateFromFindings(findings);
+
+        Assert.Equal(3, recommendations.Count);
         Assert.Equal(
-            ["MATERIAL_EXPOSURE", "CRITICAL_DOMINANT"],
-            recommendations.Select(recommendation => recommendation.RecommendationState));
-        Assert.Equal(2, recommendations.Count);
-        Assert.Equal(2, actions.Count);
+            new[] { "CRITICAL_DOMINANT", "HIGH_EXPOSURE", "MATERIAL_EXPOSURE" },
+            recommendations.Select(recommendation => recommendation.RecommendationState)
+                .OrderBy(state => state, StringComparer.Ordinal));
+        Assert.Equal(
+            findings.Select(finding => finding.Id).OrderBy(id => id, StringComparer.Ordinal),
+            recommendations.Select(recommendation => recommendation.FindingId)
+                .OrderBy(id => id, StringComparer.Ordinal));
         Assert.All(recommendations, recommendation =>
-        {
-            Assert.Equal(ReportRecommendationDto.HumanReviewClass, recommendation.RecommendationClass);
-            Assert.Contains(finding.Id, recommendation.Id, StringComparison.Ordinal);
-            Assert.Contains(recommendation.RecommendationState, recommendation.Id, StringComparison.Ordinal);
-            Assert.Equal(finding.Id, recommendation.FindingId);
-        });
-        Assert.All(recommendations, recommendation =>
-        {
-            Assert.True(recommendation.Action.Contains("vérif", StringComparison.OrdinalIgnoreCase)
-                || recommendation.Action.Contains("examiner", StringComparison.OrdinalIgnoreCase)
-                || recommendation.Action.Contains("dossier", StringComparison.OrdinalIgnoreCase));
-        });
-        Assert.All(actions, action => Assert.Equal(ReportRecommendationDto.HumanReviewClass,
-            recommendations.Single(recommendation => recommendation.Id == action.RecommendationId).RecommendationClass));
+            Assert.Equal(ReportRecommendationDto.HumanReviewClass, recommendation.RecommendationClass));
     }
 
     [Fact]
@@ -150,7 +178,7 @@ public sealed class NarrativeScenarioAcceptanceTests
 
     [Theory]
     [InlineData(59, 1)]
-    [InlineData(60, 2)]
+    [InlineData(60, 1)]
     public void Critical_sla_share_boundary_keeps_the_existing_review_classification(
         int criticalShare,
         int expectedRecommendationCount)
@@ -650,10 +678,14 @@ public sealed class NarrativeScenarioAcceptanceTests
             MetricToMonitor = "metric"
         };
 
-    private static ReportFindingDto CurrentSlaFinding(double rate, int criticalShare, string state) =>
+    private static ReportFindingDto CurrentSlaFinding(
+        double rate,
+        int criticalShare,
+        string state,
+        string id = "finding.current-sla") =>
         new()
         {
-            Id = "finding.current-sla",
+            Id = id,
             Statement = "Current SLA risk",
             Status = "PUBLISHED",
             FindingType = "CURRENT_SLA_RISK",

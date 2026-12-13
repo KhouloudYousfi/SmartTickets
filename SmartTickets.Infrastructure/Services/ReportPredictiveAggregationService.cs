@@ -2,11 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
 using SmartTickets.Core.DTOs.Report;
-using SmartTickets.Core.Rules;
 using SmartTickets.Infrastructure.Data;
 using SmartTickets.ML.DTOs;
 using SmartTickets.ML.Exceptions;
 using SmartTickets.ML.Interfaces;
+using SmartTickets.ML.Utilities;
 
 namespace SmartTickets.Infrastructure.Services;
 
@@ -52,11 +52,11 @@ public sealed class ReportPredictiveAggregationService
 
         var slaSucceeded = 0;
         var slaFailed = 0;
+        var slaOutOfDomain = 0;
         var slaRiskCount = 0;
         var slaCriticalRiskCount = 0;
         var slaPopulationEligible = 0;
         var slaAlreadyOverdueCount = 0;
-        var slaOutOfDomainCount = 0;
         var slaMissingThresholdCount = 0;
         var slaZeroThresholdCount = 0;
         var slaNegativeThresholdCount = 0;
@@ -71,21 +71,18 @@ public sealed class ReportPredictiveAggregationService
         foreach (var ticket in tickets)
         {
             var threshold = ticket.Client?.MaxHeuresTraitementTicket;
-            var slaTarget = threshold.HasValue
-                ? ticket.DateCreation.AddMinutes(SlaRules.SlaDurationMinutes(threshold))
+            var slaTarget = threshold is > 0m
+                ? FeatureCalculator.GetSlaDeadline(ticket.DateCreation, threshold.Value)
                 : ticket.DateCreation;
             var isMissingThreshold = !threshold.HasValue;
             var isZeroThreshold = threshold is decimal zero && zero == 0m;
             var isNegativeThreshold = threshold is decimal negative && negative < 0m;
             var isAlreadyOverdue = threshold.HasValue && threshold.Value > 0m
-                && predictiveAsOf >= slaTarget;
-            var isOutOfDomain = threshold.HasValue && threshold.Value > 0m
-                && !SlaPredictionDomain.Supports(threshold.Value);
+                && FeatureCalculator.IsAlreadyOverdue(predictiveAsOf, slaTarget);
             var isSlaEligible = !isMissingThreshold &&
                 !isZeroThreshold &&
                 !isNegativeThreshold &&
-                !isAlreadyOverdue &&
-                !isOutOfDomain;
+                !isAlreadyOverdue;
 
             if (isMissingThreshold)
                 slaMissingThresholdCount++;
@@ -95,8 +92,6 @@ public sealed class ReportPredictiveAggregationService
                 slaNegativeThresholdCount++;
             else if (isAlreadyOverdue)
                 slaAlreadyOverdueCount++;
-            else if (isOutOfDomain)
-                slaOutOfDomainCount++;
             else
                 slaPopulationEligible++;
 
@@ -111,9 +106,8 @@ public sealed class ReportPredictiveAggregationService
                         .PredictAtAsync(ticket, predictiveAsOf)
                         .ConfigureAwait(false);
 
-                    if (!isAlreadyOverdue &&
-                        slaPrediction?.NiveauRisque is { } riskLevel &&
-                        IsValidFutureSlaPrediction(slaPrediction))
+                    if (slaPrediction?.NiveauRisque is { } riskLevel
+                        && IsValidFutureSlaPrediction(slaPrediction))
                     {
                         hasValidFutureSlaPrediction = true;
                         slaSucceeded++;
@@ -125,16 +119,24 @@ public sealed class ReportPredictiveAggregationService
                                 slaCriticalRiskCount++;
                         }
                     }
-                    else if (!isAlreadyOverdue &&
-                             slaPrediction?.StatutPrediction != SlaPredictionStatuses.OutOfDomain)
+                    else
                     {
-                        slaFailed++;
+                        if (string.Equals(
+                            slaPrediction?.StatutPrediction,
+                            SlaPredictionStatuses.OutOfDomain,
+                            StringComparison.Ordinal))
+                        {
+                            slaOutOfDomain++;
+                        }
+                        else
+                        {
+                            slaFailed++;
+                        }
                     }
                 }
                 catch (Exception exception) when (IsPredictionFailure(exception))
                 {
-                    if (!isAlreadyOverdue && !isOutOfDomain)
-                        slaFailed++;
+                    slaFailed++;
                 }
             }
 
@@ -193,17 +195,48 @@ public sealed class ReportPredictiveAggregationService
                 SlaPredictedBreach = hasValidFutureSlaPrediction
                     ? slaPrediction!.SlaDepassePredite
                     : null,
-                SatisfactionScore = satisfactionPrediction?.NotePredite
+                SatisfactionScore = satisfactionPrediction?.NotePredite,
+                PredictionAsOfUtc = predictiveAsOf,
+                SlaModelGenerationId = slaPrediction?.ModelGenerationId,
+                SlaModelVersion = slaPrediction?.ModelVersion,
+                SlaModelArtifactHash = slaPrediction?.ModelArtifactHash,
+                SlaModelMetadataHash = slaPrediction?.ModelMetadataHash,
+                SatisfactionModelGenerationId = satisfactionPrediction?.ModelGenerationId,
+                SatisfactionModelVersion = satisfactionPrediction?.ModelVersion,
+                SatisfactionModelArtifactHash = satisfactionPrediction?.ModelArtifactHash,
+                SatisfactionModelMetadataHash = satisfactionPrediction?.ModelMetadataHash
             });
         }
 
+        var slaModelVersion = ResolveModelVersion(
+            "SlaRisk",
+            snapshots
+                .Where(snapshot => snapshot.SlaProbability.HasValue)
+                .Select(snapshot => (
+                    snapshot.SlaModelGenerationId,
+                    snapshot.SlaModelVersion,
+                    snapshot.SlaModelArtifactHash,
+                    snapshot.SlaModelMetadataHash)),
+            () => _modelProvider.GetMetadata("SlaRisk")?.Version.ToString());
+        var satisfactionModelVersion = ResolveModelVersion(
+            "Satisfaction",
+            snapshots
+                .Where(snapshot => snapshot.SatisfactionScore.HasValue)
+                .Select(snapshot => (
+                    snapshot.SatisfactionModelGenerationId,
+                    snapshot.SatisfactionModelVersion,
+                    snapshot.SatisfactionModelArtifactHash,
+                    snapshot.SatisfactionModelMetadataHash)),
+            () => _modelProvider.GetMetadata("Satisfaction")?.Version.ToString());
+
         return new ReportPredictiveAggregationResult
         {
+            CandidateTickets = tickets,
             PopulationTotal = tickets.Count,
             PopulationEligible = tickets.Count(ticket => ticket.DateCreation <= predictiveAsOf),
             SlaPopulationEligible = slaPopulationEligible,
             SlaAlreadyOverdueCount = slaAlreadyOverdueCount,
-            SlaPredictionsOutOfDomain = slaOutOfDomainCount,
+            SlaPredictionsOutOfDomain = slaOutOfDomain,
             SlaMissingThresholdCount = slaMissingThresholdCount,
             SlaZeroThresholdCount = slaZeroThresholdCount,
             SlaNegativeThresholdCount = slaNegativeThresholdCount,
@@ -219,8 +252,8 @@ public sealed class ReportPredictiveAggregationService
             SatisfactionDistribution = satisfactionDistribution,
             Snapshots = snapshots,
             PredictiveAsOf = predictiveAsOf,
-            SlaModelVersion = _modelProvider.GetMetadata("SlaRisk")?.Version.ToString(),
-            SatisfactionModelVersion = _modelProvider.GetMetadata("Satisfaction")?.Version.ToString()
+            SlaModelVersion = slaModelVersion,
+            SatisfactionModelVersion = satisfactionModelVersion
         };
     }
 
@@ -256,10 +289,42 @@ public sealed class ReportPredictiveAggregationService
             or PredictionNotApplicableException
             or MlFeatureSchemaMismatchException;
 
+    private static string? ResolveModelVersion(
+        string modelName,
+        IEnumerable<(string? GenerationId, int? Version, string? ArtifactHash, string? MetadataHash)> predictions,
+        Func<string?> fallbackVersion)
+    {
+        var identities = predictions.ToArray();
+        if (identities.Length == 0
+            || identities.All(identity =>
+                identity.GenerationId is null
+                && identity.Version is null
+                && identity.ArtifactHash is null
+                && identity.MetadataHash is null))
+        {
+            return fallbackVersion();
+        }
+
+        if (identities.Any(identity =>
+                string.IsNullOrWhiteSpace(identity.GenerationId)
+                || !identity.Version.HasValue
+                || string.IsNullOrWhiteSpace(identity.ArtifactHash)
+                || string.IsNullOrWhiteSpace(identity.MetadataHash))
+            || identities.Distinct().Count() != 1)
+        {
+            throw new MlPredictionException(
+                modelName,
+                "La génération du modèle a changé pendant l'agrégation; les résultats ne peuvent pas être regroupés.");
+        }
+
+        return identities[0].Version!.Value.ToString();
+    }
+
 }
 
 public sealed class ReportPredictiveAggregationResult
 {
+    public IReadOnlyCollection<Ticket>? CandidateTickets { get; init; }
     public int PopulationTotal { get; init; }
     public int PopulationEligible { get; init; }
     public int SlaPopulationEligible { get; init; }
@@ -301,4 +366,13 @@ public sealed class ReportPredictionSnapshot
     public bool? SlaPredictedBreach { get; init; }
     public string? SlaRiskLevel { get; init; }
     public float? SatisfactionScore { get; init; }
+    public DateTime? PredictionAsOfUtc { get; init; }
+    public string? SlaModelGenerationId { get; init; }
+    public int? SlaModelVersion { get; init; }
+    public string? SlaModelArtifactHash { get; init; }
+    public string? SlaModelMetadataHash { get; init; }
+    public string? SatisfactionModelGenerationId { get; init; }
+    public int? SatisfactionModelVersion { get; init; }
+    public string? SatisfactionModelArtifactHash { get; init; }
+    public string? SatisfactionModelMetadataHash { get; init; }
 }

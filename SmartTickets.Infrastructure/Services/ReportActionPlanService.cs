@@ -89,8 +89,12 @@ public sealed class ReportActionPlanService
         ReportFindingDto finding,
         ReportRecommendationDto? recommendation)
     {
-        var reviewAction = BuildReviewAction(finding);
-        var objective = BuildObjective(finding);
+        var reviewAction = string.IsNullOrWhiteSpace(recommendation?.Action)
+            ? BuildReviewAction(finding)
+            : recommendation.Action;
+        var objective = string.IsNullOrWhiteSpace(recommendation?.Objective)
+            ? BuildObjective(finding)
+            : recommendation.Objective;
         if (string.IsNullOrWhiteSpace(reviewAction) || string.IsNullOrWhiteSpace(objective))
             return null;
 

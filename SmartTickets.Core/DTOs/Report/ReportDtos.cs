@@ -14,6 +14,7 @@ public sealed class ReportRequestDto
     public int RiskTicketPage { get; init; } = 1;
     public int RiskTicketPageSize { get; init; } = 100;
     public string? RiskTicketSearch { get; init; }
+    public string? ReportRunId { get; init; }
 }
 
 public sealed class ReportResolutionTrendData
@@ -81,8 +82,8 @@ public sealed class ReportMetadataDto
 {
     public DateTime GeneratedAt { get; init; }
     public DateTime ReferenceTime { get; init; }
-    public DateTime From { get; init; }
-    public DateTime To { get; init; }
+    public DateTime? From { get; init; }
+    public DateTime? To { get; init; }
     public string TimeZone { get; init; } = "UTC";
     public string DataScope { get; init; } = "REPORT_SNAPSHOT";
     public ReportFiltersDto Filters { get; init; } = new();
@@ -148,6 +149,7 @@ public sealed class ReportTopsisDto
     public DateTime? PredictiveAsOf { get; init; }
     public ReportTopsisExclusionDto Exclusions { get; init; } = new();
     public List<ReportTopsisItemDto> Rankings { get; init; } = new();
+    public List<ReportTopsisUnrankedTicketDto> UnrankedTickets { get; init; } = new();
 }
 
 public sealed class ReportTopsisExclusionDto
@@ -156,6 +158,16 @@ public sealed class ReportTopsisExclusionDto
     public int SatisfactionUnavailable { get; init; }
     public int InvalidSlaProbability { get; init; }
     public int InvalidSatisfactionScore { get; init; }
+    public int? EstimatedDurationUnavailable { get; init; }
+}
+
+public sealed class ReportTopsisUnrankedTicketDto
+{
+    public int TicketId { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string Client { get; init; } = string.Empty;
+    public string Priority { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
 }
 
 public sealed class ReportTopsisItemDto
@@ -426,6 +438,7 @@ public sealed class ReportPredictiveSlaDto
     public int RiskTicketTotalCount { get; init; }
     public int RiskTicketPage { get; init; } = 1;
     public int RiskTicketPageSize { get; init; } = 100;
+    public string? ReportRunId { get; init; }
 }
 
 public sealed class ReportSlaRiskGroupDto

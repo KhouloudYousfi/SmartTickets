@@ -653,21 +653,19 @@ public sealed class ReportNarrativeService : IReportNarrativeService
 
     private static Dictionary<string, string> PeriodVariables(ReportNarrativeContextDto context) =>
         Variables(
-            ("from", context.Metadata.From == default
-                ? "non renseignée"
-                : FormatReportDate(context.Metadata.From, context.Metadata.TimeZone)),
-            ("to", context.Metadata.To == default
-                ? "non renseignée"
-                : FormatReportEndDate(context.Metadata.To, context.Metadata.TimeZone)));
+            ("from", context.Metadata.From.HasValue
+                ? FormatReportDate(context.Metadata.From.Value, context.Metadata.TimeZone)
+                : "sans borne inférieure"),
+            ("to", context.Metadata.To.HasValue
+                ? FormatReportEndDate(context.Metadata.To.Value, context.Metadata.TimeZone)
+                : "sans borne supérieure"));
 
     private static string FormatReportDate(DateTime value, string timeZoneName) =>
         ReportPeriodHelper.ConvertToLocalTime(value, timeZoneName)
             .ToString("dd MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"));
 
     private static string FormatReportEndDate(DateTime exclusiveEnd, string timeZoneName) =>
-        exclusiveEnd == DateTime.MinValue
-            ? "non renseignée"
-            : FormatReportDate(exclusiveEnd.AddTicks(-1), timeZoneName);
+        FormatReportDate(exclusiveEnd.AddTicks(-1), timeZoneName);
 
     private static string FormatReportDateTime(DateTime value, string timeZoneName) =>
         $"{ReportPeriodHelper.ConvertToLocalTime(value, timeZoneName).ToString("dd MMMM yyyy 'à' HH:mm", CultureInfo.GetCultureInfo("fr-FR"))} ({timeZoneName})";

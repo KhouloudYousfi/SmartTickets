@@ -430,14 +430,26 @@ public sealed class ReportRecommendationService
 
     private static string FormatPeriod(ReportMetadataDto? metadata)
     {
-        if (metadata is null || metadata.From == default || metadata.To == default)
+        if (metadata is null)
             return "Période historique analysée non renseignée.";
 
         var timeZone = string.IsNullOrWhiteSpace(metadata.TimeZone) ? "UTC" : metadata.TimeZone;
-        var from = ReportPeriodHelper.ConvertToLocalTime(metadata.From, timeZone);
-        var endUtc = metadata.To.AddTicks(-1);
-        var to = ReportPeriodHelper.ConvertToLocalTime(endUtc, timeZone);
-        return $"Période historique analysée : du {from.ToString("d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"))} au {to.ToString("d MMMM yyyy", CultureInfo.GetCultureInfo("fr-FR"))}.";
+        var culture = CultureInfo.GetCultureInfo("fr-FR");
+        if (!metadata.From.HasValue && !metadata.To.HasValue)
+            return "Période historique analysée : tout l’historique disponible.";
+        if (!metadata.From.HasValue)
+        {
+            var to = ReportPeriodHelper.ConvertToLocalTime(metadata.To!.Value.AddTicks(-1), timeZone);
+            return $"Période historique analysée : jusqu’au {to.ToString("d MMMM yyyy", culture)}.";
+        }
+
+        var from = ReportPeriodHelper.ConvertToLocalTime(metadata.From.Value, timeZone);
+        if (!metadata.To.HasValue)
+            return $"Période historique analysée : à partir du {from.ToString("d MMMM yyyy", culture)}, sans borne supérieure.";
+
+        var endUtc = metadata.To.Value.AddTicks(-1);
+        var inclusiveTo = ReportPeriodHelper.ConvertToLocalTime(endUtc, timeZone);
+        return $"Période historique analysée : du {from.ToString("d MMMM yyyy", culture)} au {inclusiveTo.ToString("d MMMM yyyy", culture)}.";
     }
 
     private static void AddDurationEvidence(ICollection<string> facts, string label, double? value)
@@ -474,19 +486,19 @@ public sealed class ReportRecommendationService
         if (finding.FindingType == "CURRENT_SLA_RISK" &&
             HasNumericCurrentSlaMetrics(finding))
         {
-            var states = new List<string>();
             var riskRate = finding.Rate ?? 0d;
             var criticalShare = CriticalShare(finding);
 
-            if (riskRate >= 40d)
-                states.Add("HIGH_EXPOSURE");
-            else if (riskRate >= 20d)
-                states.Add("MATERIAL_EXPOSURE");
+            if (riskRate < 20d)
+                return Array.Empty<string>();
 
-            if (riskRate >= 20d && criticalShare >= 60d)
-                states.Add("CRITICAL_DOMINANT");
+            var state = criticalShare >= 60d
+                ? "CRITICAL_DOMINANT"
+                : riskRate >= 40d
+                    ? "HIGH_EXPOSURE"
+                    : "MATERIAL_EXPOSURE";
 
-            return states;
+            return [state];
         }
 
         return [ResolveRecommendationState(finding)];

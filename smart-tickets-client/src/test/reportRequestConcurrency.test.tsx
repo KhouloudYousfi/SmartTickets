@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RapportPdf from '../pages/analytics/RapportPdf';
 import { getReport, getSlaRiskTickets } from '../api/reportApi';
 import { ReportPredictiveSla, ReportResponse } from '../types/report';
+import { formatReportPeriod } from '../pages/analytics/narrativePresentation';
 import type { ReportChartNarratives } from '../pages/analytics/narrativePresentation';
 
 vi.mock('../api/reportApi', () => ({
@@ -123,6 +124,7 @@ function reportWithTicket(ticketId: number, page: number): ReportResponse {
       riskTicketTotalCount: 2,
       riskTicketPage: page,
       riskTicketPageSize: 1,
+      reportRunId: 'run-1',
     },
     predictiveSatisfaction: {
       populationTotal: 0,
@@ -148,9 +150,10 @@ function reportWithTicket(ticketId: number, page: number): ReportResponse {
       excludedCount: 0,
       appliedFilters: [],
       ignoredFilters: [],
-      exclusions: { slaUnavailable: 0, satisfactionUnavailable: 0, invalidSlaProbability: 0, invalidSatisfactionScore: 0 },
+      exclusions: { slaUnavailable: 0, satisfactionUnavailable: 0, invalidSlaProbability: 0, invalidSatisfactionScore: 0, estimatedDurationUnavailable: 0 },
       predictiveAsOf: null,
       rankings: [],
+      unrankedTickets: [],
     },
     contributions: [],
     trends: { periods: [] },
@@ -196,9 +199,10 @@ function reportWithTicket(ticketId: number, page: number): ReportResponse {
         excludedCount: 0,
         appliedFilters: [],
         ignoredFilters: [],
-        exclusions: { slaUnavailable: 0, satisfactionUnavailable: 0, invalidSlaProbability: 0, invalidSatisfactionScore: 0 },
+        exclusions: { slaUnavailable: 0, satisfactionUnavailable: 0, invalidSlaProbability: 0, invalidSatisfactionScore: 0, estimatedDurationUnavailable: 0 },
         predictiveAsOf: null,
         rankings: [],
+        unrankedTickets: [],
       },
       limitations: [],
       narrativeBlocks: [],
@@ -226,6 +230,53 @@ function reportWithActivity(created: number, closed: number): ReportResponse {
 }
 
 describe('report request concurrency', () => {
+  it('uses the current report period and valid-duration count in the screen summary', async () => {
+    const report = reportWithTicket(1, 1);
+    report.metadata.from = '2026-01-01';
+    report.metadata.to = '2026-02-01';
+    report.kpis = {
+      totalTickets: 10,
+      activeTickets: 2,
+      closedTickets: 8,
+      closureRate: 60,
+      items: [{
+        key: 'ClosureRate',
+        label: 'Taux de clôture avant fin de période',
+        value: 60,
+        unit: '%',
+        previousValue: null,
+        absoluteChange: null,
+        relativeChangePercent: null,
+        direction: 'NEUTRAL',
+        numerator: 6,
+        populationCount: 10,
+        dataQualityStatus: 'VALID',
+      }],
+    };
+    report.resolution = {
+      closedCount: 8,
+      validDurationCount: 5,
+      averageMinutes: 30,
+      medianMinutes: 25,
+      p25Minutes: 15,
+      p75Minutes: 40,
+      p90Minutes: 60,
+    };
+    const creationPeriod = formatReportPeriod(
+      report.metadata.from,
+      report.metadata.to,
+      report.metadata.timeZone,
+    );
+    vi.mocked(getReport).mockResolvedValueOnce(report);
+
+    const { container } = render(<RapportPdf />);
+
+    expect(await screen.findByText('Durées valides')).toBeInTheDocument();
+    const screenSummary = container.querySelector('.report-screen');
+    expect(screenSummary).toHaveTextContent(`cohorte créée sur la période du ${creationPeriod}`);
+    expect(screenSummary).not.toHaveTextContent('août et octobre');
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(getSlaRiskTickets).mockResolvedValue(reportWithTicket(1, 1).predictiveSla);
@@ -260,6 +311,29 @@ describe('report request concurrency', () => {
 
     await act(async () => stalePage.resolve(reportWithTicket(2, 2).predictiveSla));
     expect(screen.getByText('#3 · Ticket 3')).toBeInTheDocument();
+    expect(screen.queryByText('#2 · Ticket 2')).not.toBeInTheDocument();
+    expect(screen.getByText('Page 1 / 2 · 2 tickets')).toBeInTheDocument();
+  });
+
+  it('keeps report pages from a different run out of the displayed snapshot', async () => {
+    vi.mocked(getReport).mockResolvedValue(reportWithTicket(1, 1));
+    vi.mocked(getSlaRiskTickets).mockResolvedValue({
+      ...reportWithTicket(2, 2).predictiveSla,
+      reportRunId: 'run-2',
+    });
+
+    render(<RapportPdf />);
+    expect(await screen.findByText('#1 · Ticket 1')).toBeInTheDocument();
+
+    const nextPageButton = screen.getAllByRole('button', { name: 'Page suivante' })
+      .find((button) => !button.hasAttribute('disabled'));
+    if (!nextPageButton) throw new Error('The SLA next-page button should be enabled.');
+    fireEvent.click(nextPageButton);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'La page SLA reçue ne correspond pas à la génération du rapport affichée.',
+    );
+    expect(screen.getByText('#1 · Ticket 1')).toBeInTheDocument();
     expect(screen.queryByText('#2 · Ticket 2')).not.toBeInTheDocument();
     expect(screen.getByText('Page 1 / 2 · 2 tickets')).toBeInTheDocument();
   });
@@ -318,6 +392,20 @@ describe('report request concurrency', () => {
     expect(await screen.findByText('#3 · Ticket 3')).toBeInTheDocument();
   });
 
+  it('disables printing as soon as date filters change, before the refresh request starts', async () => {
+    const report = reportWithTicket(1, 1);
+    vi.mocked(getReport).mockResolvedValue(report);
+
+    render(<RapportPdf />);
+    expect(await screen.findByText('#1 · Ticket 1')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+
+    expect(screen.getByRole('button', { name: /Imprimer \/ Enregistrer en PDF/ })).toBeDisabled();
+    expect(screen.getByText(/Filtres modifiés ou actualisation en cours/)).toBeInTheDocument();
+    expect(getReport).toHaveBeenCalledTimes(1);
+  });
+
   it('does not mix an earlier snapshot narrative into the latest report or print output', async () => {
     const initialReport = deferred<ReportResponse>();
     const staleReport = deferred<ReportResponse>();
@@ -347,6 +435,36 @@ describe('report request concurrency', () => {
       .toBe(currentScreenNarrative);
     expect(document.querySelector('.report-print-document .print-chart[data-chart-id="activity-trends"] [data-chart-narrative]')?.textContent)
       .toBe(currentPrintNarrative);
+  });
+
+  it('does not print an old run when the report refreshes during SLA-page loading', async () => {
+    const initialReport = reportWithTicket(1, 1);
+    const refreshedReport = reportWithTicket(2, 1);
+    refreshedReport.predictiveSla.reportRunId = 'run-2';
+    const pendingRiskPage = deferred<ReportPredictiveSla>();
+    vi.mocked(getReport)
+      .mockResolvedValueOnce(initialReport)
+      .mockResolvedValueOnce(refreshedReport);
+    vi.mocked(getSlaRiskTickets).mockReturnValueOnce(pendingRiskPage.promise);
+    const printMock = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+
+    try {
+      render(<RapportPdf />);
+      expect(await screen.findByText('#1 · Ticket 1')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Imprimer \/ Enregistrer en PDF/ }));
+      await waitFor(() => expect(getSlaRiskTickets).toHaveBeenCalledOnce());
+
+      fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+      expect(await screen.findByText('#2 · Ticket 2')).toBeInTheDocument();
+
+      await act(async () => pendingRiskPage.resolve(initialReport.predictiveSla));
+
+      expect(printMock).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('actualisé pendant la préparation de l’impression');
+    } finally {
+      printMock.mockRestore();
+    }
   });
 
   it('loads the complete SLA page set for printing without changing the interactive page', async () => {
@@ -379,7 +497,7 @@ describe('report request concurrency', () => {
     fireEvent.click(screen.getByRole('button', { name: /Imprimer \/ Enregistrer en PDF/ }));
     await waitFor(() => expect(getSlaRiskTickets).toHaveBeenCalledTimes(2));
     expect(getSlaRiskTickets).toHaveBeenLastCalledWith(
-      expect.objectContaining({ riskTicketPage: 1, riskTicketPageSize: 500 }),
+      expect.objectContaining({ reportRunId: 'run-1', riskTicketPage: 1, riskTicketPageSize: 500 }),
     );
     await waitFor(() => expect(printMock).toHaveBeenCalledTimes(1));
 
@@ -433,11 +551,11 @@ describe('report request concurrency', () => {
     await waitFor(() => expect(getSlaRiskTickets).toHaveBeenCalledTimes(2));
     expect(getSlaRiskTickets).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ riskTicketPage: 1, riskTicketPageSize: 500 }),
+      expect.objectContaining({ reportRunId: 'run-1', riskTicketPage: 1, riskTicketPageSize: 500 }),
     );
     expect(getSlaRiskTickets).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ riskTicketPage: 2, riskTicketPageSize: 500 }),
+      expect.objectContaining({ reportRunId: 'run-1', riskTicketPage: 2, riskTicketPageSize: 500 }),
     );
     await waitFor(() => expect(printMock).toHaveBeenCalledTimes(1));
 
@@ -451,6 +569,11 @@ describe('report request concurrency', () => {
 
   it('prints without measuring the hidden report or adding computed page numbers', async () => {
     vi.mocked(getReport).mockResolvedValue(reportWithTicket(1, 1));
+    vi.mocked(getSlaRiskTickets).mockResolvedValueOnce({
+      ...reportWithTicket(1, 1).predictiveSla,
+      riskTicketTotalCount: 1,
+      riskTickets: [reportWithTicket(1, 1).predictiveSla.riskTickets[0]],
+    });
     const print = vi.spyOn(window, 'print').mockImplementation(() => {});
 
     try {
@@ -498,6 +621,22 @@ describe('report request concurrency', () => {
 
     expect(await screen.findByText('#9 · Ticket 9')).toBeInTheDocument();
     expect(getReport).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks a retained report as stale and prevents printing after a filter refresh fails', async () => {
+    vi.mocked(getReport)
+      .mockResolvedValueOnce(reportWithTicket(1, 1))
+      .mockRejectedValueOnce(new Error('request failed'));
+
+    render(<RapportPdf />);
+    expect(await screen.findByText('#1 · Ticket 1')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('peut ne pas correspondre aux filtres actuels');
+    expect(screen.getByText('#1 · Ticket 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Imprimer \/ Enregistrer en PDF/ })).toBeDisabled();
   });
 
   it('renders the same recorded satisfaction narrative once in each renderer', async () => {

@@ -68,10 +68,21 @@ export function formatReportDateTime(value: string | number | Date, timeZone: st
   return formatDateTimeInTimeZone(value, timeZone);
 }
 
-export function formatReportPeriod(from: string, toExclusive: string, timeZone: string): string {
+export function formatReportPeriod(from: string | null, toExclusive: string | null, timeZone: string): string {
+  if (from === null && toExclusive === null) return 'Tout l’historique disponible';
+  if (from === null && toExclusive !== null) {
+    const exclusiveEnd = new Date(toExclusive);
+    if (!Number.isFinite(exclusiveEnd.getTime())) return 'Jusqu’au —';
+    return `Jusqu’au ${formatReportDate(exclusiveEnd.getTime() - 1, timeZone)}`;
+  }
+
+  if (from === null) return 'Tout l’historique disponible';
+  const formattedFrom = formatReportDate(from, timeZone);
+  if (!toExclusive) return `À partir du ${formattedFrom}, sans borne supérieure`;
+
   const exclusiveEnd = new Date(toExclusive);
-  if (!Number.isFinite(exclusiveEnd.getTime())) return `${formatReportDate(from, timeZone)} au —`;
-  return `${formatReportDate(from, timeZone)} au ${formatReportDate(exclusiveEnd.getTime() - 1, timeZone)}`;
+  if (!Number.isFinite(exclusiveEnd.getTime())) return `${formattedFrom} au —`;
+  return `${formattedFrom} au ${formatReportDate(exclusiveEnd.getTime() - 1, timeZone)}`;
 }
 
 export function formatClosureRateSummary(report: ReportResponse): string {
@@ -309,7 +320,7 @@ export function chartNarrative(chart: ReportNarrativeChart, snapshot?: ChartNarr
       vigilance = `${formatFrenchPercent(unfavorableRate)} des notes enregistrées sont défavorables.`;
       action = 'Examiner les tickets associés aux notes faibles et confirmer les enregistrements avant toute action.';
     }
-    limitation = 'Les notes enregistrées ne représentent pas nécessairement tous les tickets clôturés ni tous les avis clients.';
+    limitation = 'Les valeurs proviennent de Ticket.Note; leur provenance comme avis client authentique n’est pas vérifiée et leur représentativité n’est pas établie.';
   } else if (chart.chartId === 'satisfaction-current-distribution') {
     insight = derivedObservation;
     vigilance = supportingFindings.some((finding) => /échecs=[1-9]/.test(finding))
@@ -430,7 +441,8 @@ function trendWord(first: number, last: number): string {
   return last > first ? 'augmente' : last < first ? 'diminue' : 'reste stable';
 }
 
-function localDateTimeValue(value: string, timeZone: string): number | null {
+function localDateTimeValue(value: string | null, timeZone: string): number | null {
+  if (value === null) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -461,13 +473,15 @@ function getPartiallyObservedPeriods(snapshot: ChartNarrativeSnapshot | undefine
   const fromValue = localDateTimeValue(from, timeZone);
   const toValue = localDateTimeValue(to, timeZone);
   const referenceValue = localDateTimeValue(referenceTime, timeZone);
-  if (fromValue == null || toValue == null || referenceValue == null) return [];
+  if (referenceValue == null) return [];
   return [...new Set(periods)].filter((period) => {
     const match = period.match(/^(\d{4})-(\d{2})$/);
     if (!match) return false;
     const start = Date.UTC(Number(match[1]), Number(match[2]) - 1, 1);
     const end = Date.UTC(Number(match[1]), Number(match[2]), 1);
-    return fromValue > start || toValue < end || referenceValue < end;
+    return (fromValue != null && fromValue > start) ||
+      (toValue != null && toValue < end) ||
+      referenceValue < end;
   });
 }
 
@@ -839,7 +853,7 @@ function buildIntegratedChartNarrative(chart: ReportNarrativeChart, snapshot?: C
     const summary = coverage
       ? `Sur ${formatFrenchNumber(coverage.eligible)} tickets clôturés éligibles, ${formatFrenchNumber(coverage.notes)} ont une note et ${formatFrenchNumber(coverage.missing)} n’en ont pas (couverture ${coverage.coverage}).`
       : `La distribution porte sur ${formatFrenchNumber(total)} notes réellement enregistrées; le nombre total de tickets clôturés éligibles et la couverture ne sont pas disponibles.`;
-    return `${summary} Parmi les notes enregistrées, la note ${humanizeChartLabel(String(leading.label))} est la plus fréquente (${formatFrenchNumber(leading.value)}; ${formatFrenchPercent(leading.value / total * 100)}). Cette distribution décrit les retours enregistrés et ne vaut pas avis de l’ensemble des tickets clôturés.`;
+    return `${summary} Parmi les notes enregistrées, la note ${humanizeChartLabel(String(leading.label))} est la plus fréquente (${formatFrenchNumber(leading.value)}; ${formatFrenchPercent(leading.value / total * 100)}). Ces valeurs proviennent de Ticket.Note; leur authenticité comme avis client n’est pas vérifiée et leur représentativité de l’ensemble des tickets clôturés n’est pas établie.`;
   }
 
   if (chart.chartId === 'satisfaction-current-distribution') {
@@ -1065,15 +1079,19 @@ export function buildMethodologyContent(report: ReportResponse) {
   const predictiveReference = predictiveAsOf && predictiveAsOf !== reportReference
     ? ` Les prédictions courantes ont été calculées au ${predictiveAsOf}.`
     : ' Les prédictions courantes partagent cet instant de référence.';
+  const realSatisfaction = report.satisfaction.real;
+  const satisfactionCoverageLimitation = realSatisfaction.population === 0
+    ? 'Aucun ticket clôturé éligible n’est disponible pour mesurer la couverture des notes.'
+    : `La population éligible au relevé de satisfaction comprend ${formatFrenchNumber(realSatisfaction.population)} tickets clôturés : ${formatFrenchNumber(realSatisfaction.noteCount)} ont une note valide de 1 à 5 et ${formatFrenchNumber(realSatisfaction.population - realSatisfaction.noteCount)} n’en ont pas.`;
   return {
     introduction: 'Cette section précise les populations couvertes et les limites à retenir pour interpréter le rapport.',
-    scope: `La période de création historique s’étend du ${formatReportPeriod(report.metadata.from, report.metadata.to, report.metadata.timeZone)}. Cette période définit la population historique : ${analytical}. Les tableaux mensuels de durée de résolution et de SLA peuvent toutefois afficher les clôtures survenues après la fin de cette période de création : les tickets créés entre août et octobre peuvent être clôturés en novembre, ce qui explique une ligne novembre distincte des mois de création. Chaque indicateur historique conserve ses propres critères d’éligibilité : les durées portent sur les tickets clôturés avec une durée valide et chaque taux SLA utilise son dénominateur admissible. Les prédictions de risque SLA portent sur ${predictive}; la satisfaction prédite porte séparément sur ${satisfactionPredictive}. Ces populations ne sont ni identiques ni interchangeables. Référence de l’instantané du rapport : ${reportReference} (fuseau ${report.metadata.timeZone}).${predictiveReference}`,
-    nature: 'Les données enregistrées concernent les créations, clôtures, notes et SLA historiques. Les indicateurs calculés décrivent ces données à partir de taux, moyennes et distributions. Les résultats prédits sont distincts : ils proviennent des modèles courants et ne constituent ni des faits historiques ni des résultats futurs confirmés.',
+    scope: `Période de création historique : ${formatReportPeriod(report.metadata.from, report.metadata.to, report.metadata.timeZone)}. Cette période définit la population historique : ${analytical}. Les tableaux mensuels de durée de résolution et de SLA peuvent afficher les clôtures de cette cohorte après la fin de sa période de création, regroupées selon leur date de clôture réelle; leurs mois peuvent donc dépasser ceux de la période sélectionnée. Chaque indicateur historique conserve ses propres critères d’éligibilité : les durées portent sur les tickets clôturés avec une durée valide et chaque taux SLA utilise son dénominateur admissible. Les prédictions de risque SLA portent sur ${predictive}; la satisfaction prédite porte séparément sur ${satisfactionPredictive}. Ces populations ne sont ni identiques ni interchangeables. Référence de l’instantané du rapport : ${reportReference} (fuseau ${report.metadata.timeZone}).${predictiveReference}`,
+    nature: 'Les données enregistrées concernent les créations, clôtures, notes et SLA historiques. Les notes proviennent du champ Ticket.Note; leur authenticité comme avis client n’est pas vérifiée. Les indicateurs calculés décrivent ces données à partir de taux, moyennes et distributions. Les résultats prédits sont distincts : ils proviennent des modèles courants et ne constituent ni des faits historiques ni des résultats futurs confirmés.',
     mechanisms: 'Les modèles servent à identifier des tickets à examiner. Ils ne confirment ni un dépassement futur, ni une satisfaction future. TOPSIS fournit uniquement un classement relatif d’aide à la revue.',
     limitations: [
       'Les prédictions ne permettent pas d’établir une tendance historique. Leur portée se limite à l’évaluation courante.',
       'La cohorte historique, les tickets admissibles au risque SLA courant et ceux admissibles à la satisfaction prédite peuvent différer. Conséquence : leurs volumes et leurs taux ne doivent pas être comparés comme s’ils décrivaient la même population.',
-      'Dans le rapport actuel, les 2 044 tickets clôturés éligibles disposent d’une note sur 1 à 5; 2 044 notes sont donc enregistrées et aucun ticket clôturé éligible ne manque de note.',
+      satisfactionCoverageLimitation,
       'Les comparaisons portant sur de petits groupes sont moins stables. Conséquence : un taux élevé fondé sur peu de tickets ne constitue pas un classement fiable et doit rester qualifié par son effectif.',
       'La période la plus récente peut être incomplète. Conséquence : elle ne doit pas être assimilée à un mois complet ni utilisée pour conclure à une tendance sans comparaison de périodes complètes comparables.',
       'La distribution des probabilités prédites décrit les scores produits par le modèle, pas leur calibration ni leur exactitude. Conséquence : elle ne prouve ni la fréquence réelle des dépassements ni la qualité prédictive du modèle.',

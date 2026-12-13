@@ -101,6 +101,128 @@ public sealed class ReportPeriodTimeZoneTests
     }
 
     [Fact]
+    public void ResolveFromOnlyKeepsTheUpperBoundaryOpen()
+    {
+        var period = ReportPeriodHelper.Resolve(
+            new DateTime(2026, 2, 1),
+            null,
+            "Africa/Tunis",
+            new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), period.From);
+        Assert.Null(period.To);
+    }
+
+    [Fact]
+    public void ResolveNoBoundsWithoutTimeZoneDefaultsToTunis()
+    {
+        var period = ReportPeriodHelper.Resolve(
+            null,
+            null,
+            null,
+            new DateTime(2026, 11, 21, 12, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(new DateTime(2026, 7, 31, 23, 0, 0, DateTimeKind.Utc), period.From);
+        Assert.Equal(new DateTime(2026, 10, 31, 23, 0, 0, DateTimeKind.Utc), period.To);
+        Assert.Equal("Africa/Tunis", period.TimeZone);
+    }
+
+    [Fact]
+    public void ResolveFromOnlyWithoutTimeZoneDefaultsToTunis()
+    {
+        var period = ReportPeriodHelper.Resolve(
+            new DateTime(2026, 2, 1),
+            null,
+            null,
+            new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), period.From);
+        Assert.Null(period.To);
+        Assert.Equal("Africa/Tunis", period.TimeZone);
+    }
+
+    [Fact]
+    public void ResolveBothBoundsWithoutTimeZoneDefaultsToTunisAndConvertsEachBoundaryOnce()
+    {
+        var period = ReportPeriodHelper.Resolve(
+            new DateTime(2026, 2, 1),
+            new DateTime(2026, 2, 28),
+            null,
+            new DateTime(2026, 3, 15, 12, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), period.From);
+        Assert.Equal(new DateTime(2026, 2, 28, 23, 0, 0, DateTimeKind.Utc), period.To);
+        Assert.Equal("Africa/Tunis", period.TimeZone);
+    }
+
+    [Fact]
+    public void ResolveToOnlyUsesTunisBusinessDayAndKeepsTheLowerBoundaryOpen()
+    {
+        var period = ReportPeriodHelper.Resolve(
+            null,
+            new DateTime(2026, 1, 31),
+            null,
+            new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc));
+
+        Assert.Null(period.From);
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), period.To);
+        Assert.Equal("Africa/Tunis", period.TimeZone);
+    }
+
+    [Fact]
+    public void ResolveRejectsAnInvalidDateRange()
+    {
+        Assert.Throws<ArgumentException>(() => ReportPeriodHelper.Resolve(
+            new DateTime(2026, 2, 2),
+            new DateTime(2026, 2, 1),
+            "Africa/Tunis",
+            new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc)));
+    }
+
+    [Fact]
+    public void TunisMonthStartDiffersAtUtcMonthBoundary()
+    {
+        var reference = new DateTime(2026, 11, 30, 23, 30, 0, DateTimeKind.Utc);
+
+        var monthStartUtc = ReportPeriodHelper.ResolveTunisMonthStartUtc(reference);
+        var month = ReportPeriodHelper.ResolveTunisMonth(reference);
+
+        Assert.Equal(new DateOnly(2026, 12, 1), month);
+        Assert.Equal(new DateTime(2026, 11, 30, 23, 0, 0, DateTimeKind.Utc), monthStartUtc);
+    }
+
+    [Theory]
+    [InlineData(2026, 12, 31, 22, 59, 59, 2026, 12, 1, 2026, 11, 30, 23)]
+    [InlineData(2026, 12, 31, 23, 0, 0, 2027, 1, 1, 2026, 12, 31, 23)]
+    [InlineData(2027, 1, 1, 0, 0, 0, 2027, 1, 1, 2026, 12, 31, 23)]
+    [InlineData(2027, 1, 31, 22, 59, 59, 2027, 1, 1, 2026, 12, 31, 23)]
+    public void TunisMonthBoundariesRemainConsistentAcrossYearChange(
+        int year,
+        int month,
+        int day,
+        int hour,
+        int minute,
+        int second,
+        int expectedYear,
+        int expectedMonth,
+        int expectedDay,
+        int expectedStartYear,
+        int expectedStartMonth,
+        int expectedStartDay,
+        int expectedStartHour)
+    {
+        var reference = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Utc);
+
+        Assert.Equal(
+            new DateOnly(expectedYear, expectedMonth, expectedDay),
+            ReportPeriodHelper.ResolveTunisMonth(reference));
+        Assert.Equal(
+            new DateTime(expectedStartYear, expectedStartMonth, expectedStartDay,
+                expectedStartHour, 0, 0, DateTimeKind.Utc),
+            ReportPeriodHelper.ResolveTunisMonthStartUtc(reference));
+    }
+
+    [Fact]
     public void ConvertToLocalTimeThrowsWhenRequestedTimeZoneCannotBeResolved()
     {
         var exception = Assert.Throws<TimeZoneNotFoundException>(() =>

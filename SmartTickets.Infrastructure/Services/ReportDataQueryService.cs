@@ -43,6 +43,11 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             var period = ReportPeriodHelper.Resolve(null, null, request.TimeZone, referenceTime);
             request = WithPeriod(request, period);
         }
+        else if (request.From.HasValue && !request.To.HasValue)
+        {
+            var period = ReportPeriodHelper.Resolve(request.From, null, request.TimeZone, referenceTime);
+            request = WithPeriod(request, period);
+        }
         else if (!request.From.HasValue && request.To.HasValue)
         {
             var period = ReportPeriodHelper.Resolve(null, request.To, request.TimeZone, referenceTime);
@@ -199,10 +204,14 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             var period = ReportPeriodHelper.Resolve(request.From, request.To, request.TimeZone, referenceTime);
             request = WithPeriod(request, period);
         }
-        else if (!request.From.HasValue && !request.To.HasValue &&
-                 string.Equals(request.TimeZone, ReportPeriodHelper.DefaultTimeZone, StringComparison.OrdinalIgnoreCase))
+        else if (!request.From.HasValue && !request.To.HasValue)
         {
             var period = ReportPeriodHelper.Resolve(null, null, request.TimeZone, referenceTime);
+            request = WithPeriod(request, period);
+        }
+        else if (request.From.HasValue && !request.To.HasValue)
+        {
+            var period = ReportPeriodHelper.Resolve(request.From, null, request.TimeZone, referenceTime);
             request = WithPeriod(request, period);
         }
         else if (!request.From.HasValue && request.To.HasValue)
@@ -221,6 +230,13 @@ public sealed class ReportDataQueryService : IReportDataQueryService
 
         var query = CreateSnapshotQuery(request)
             .Where(ticket => ticket.DateCreation <= referenceTime);
+        var observedClosedQuery = query.Where(ticket =>
+            ticket.Statut == TicketStatus.Clos &&
+            (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime));
+        var slaObservationQuery = query.Where(ticket =>
+            ticket.Statut == TicketStatus.Clos &&
+            ticket.DateFermeture.HasValue &&
+            ticket.DateFermeture.Value <= referenceTime);
 
         var aggregate = await query
             .GroupBy(_ => 1)
@@ -230,23 +246,30 @@ public sealed class ReportDataQueryService : IReportDataQueryService
                 ActiveTickets = group.Count(ticket =>
                     ActiveStatuses.Contains(ticket.Statut) &&
                     ticket.DateCreation <= referenceTime),
-                ClosedTickets = group.Count(ticket => ticket.Statut == TicketStatus.Clos),
+                ClosedTickets = group.Count(ticket =>
+                    ticket.Statut == TicketStatus.Clos &&
+                    (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime)),
                 CohortClosureEligibleCount = group.Count(ticket =>
                     ticket.DateCreation <= referenceTime),
                 CohortClosedCount = group.Count(ticket =>
                     ticket.Statut == TicketStatus.Clos &&
                     ticket.DateCreation <= referenceTime &&
                     ticket.DateFermeture.HasValue &&
+                    ticket.DateFermeture.Value <= referenceTime &&
                     ticket.DateFermeture.Value >= ticket.DateCreation &&
                     (!request.To.HasValue || ticket.DateFermeture.Value < request.To.Value)),
                 ValidResolutionDurationCount = group.Count(ticket =>
                     ticket.Statut == TicketStatus.Clos &&
+                    (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime) &&
                     ticket.DureeReelleMinutes.HasValue &&
                     ticket.DureeReelleMinutes.Value > 0),
-                CappedDurations = group.Count(ticket => ticket.DureeReelleMinutes == 1440d),
+                CappedDurations = group.Count(ticket =>
+                    ticket.DureeReelleMinutes == 1440d &&
+                    (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime)),
                 AverageResolutionMinutes = group
                     .Where(ticket =>
                         ticket.Statut == TicketStatus.Clos &&
+                        (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime) &&
                         ticket.DureeReelleMinutes.HasValue &&
                         ticket.DureeReelleMinutes.Value > 0)
                     .Average(ticket => (double?)ticket.DureeReelleMinutes),
@@ -260,6 +283,7 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             : await query
                 .Where(ticket =>
                     ticket.Statut == TicketStatus.Clos &&
+                    (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime) &&
                     ticket.DureeReelleMinutes.HasValue &&
                     ticket.DureeReelleMinutes.Value > 0)
                 .Select(ticket => ticket.DureeReelleMinutes!.Value)
@@ -281,7 +305,9 @@ public sealed class ReportDataQueryService : IReportDataQueryService
                 ActiveTickets = group.Count(ticket =>
                     ActiveStatuses.Contains(ticket.Statut) &&
                     ticket.DateCreation <= referenceTime),
-                ClosedTickets = group.Count(ticket => ticket.Statut == TicketStatus.Clos)
+                ClosedTickets = group.Count(ticket =>
+                    ticket.Statut == TicketStatus.Clos &&
+                    (!ticket.DateFermeture.HasValue || ticket.DateFermeture.Value <= referenceTime))
             })
             .OrderByDescending(item => item.TotalTickets)
             .ThenBy(item => item.AgentId)
@@ -313,7 +339,9 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             .OrderBy(item => item.Year)
             .ThenBy(item => item.Month)
             .ToListAsync(cancellationToken);
-        var closedTrendQuery = query;
+        var closedTrendQuery = query.Where(ticket =>
+            ticket.DateFermeture.HasValue &&
+            ticket.DateFermeture.Value <= referenceTime);
         if (request.From.HasValue)
             closedTrendQuery = closedTrendQuery
                 .Where(ticket => ticket.DateFermeture >= request.From.Value);
@@ -358,15 +386,12 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             .ToList();
 
         var sla = IsSqlServer()
-            ? await GetSqlSlaAsync(query, cancellationToken)
-            : await GetInMemorySlaAsync(query, cancellationToken);
+            ? await GetSqlSlaAsync(slaObservationQuery, cancellationToken)
+            : await GetInMemorySlaAsync(slaObservationQuery, cancellationToken);
 
-        var closedInPeriod = await query
-            .Where(ticket => ticket.Statut == TicketStatus.Clos)
-            .CountAsync(cancellationToken);
-        var recordedSatisfactionNotes = await query
+        var closedInPeriod = await observedClosedQuery.CountAsync(cancellationToken);
+        var recordedSatisfactionNotes = await observedClosedQuery
             .Where(ticket =>
-                ticket.Statut == TicketStatus.Clos &&
                 ticket.Note.HasValue &&
                 ticket.Note.Value >= 1 &&
                 ticket.Note.Value <= 5)
@@ -388,6 +413,7 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             .Where(ticket =>
                 ticket.Statut == TicketStatus.Clos &&
                 ticket.DateFermeture.HasValue &&
+                ticket.DateFermeture.Value <= referenceTime &&
                 ticket.DureeReelleMinutes.HasValue &&
                 ticket.DureeReelleMinutes > 0)
             .Select(ticket => new
@@ -425,7 +451,10 @@ public sealed class ReportDataQueryService : IReportDataQueryService
             .ToList();
 
         var historicalSlaRows = await query
-            .Where(ticket => ticket.Statut == TicketStatus.Clos && ticket.DateFermeture.HasValue)
+            .Where(ticket =>
+                ticket.Statut == TicketStatus.Clos &&
+                ticket.DateFermeture.HasValue &&
+                ticket.DateFermeture.Value <= referenceTime)
             .Select(ticket => new
             {
                 ClosedAt = ticket.DateFermeture!.Value,

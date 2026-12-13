@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run --maxWorkers=1",
+    "test:report-pdf-pagination": "node --test scripts/report-pdf-pagination-check.mjs",
     "preview": "vite preview",
     "report:pdf": "node scripts/generate-report-pdf.mjs"
   },

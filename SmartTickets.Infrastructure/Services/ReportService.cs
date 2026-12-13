@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using SmartTickets.Core.DTOs.Report;
+using SmartTickets.Core.Entities;
 using SmartTickets.Core.Narrative;
 using SmartTickets.Infrastructure.RuleEngine;
 using SmartTickets.Core.Enums;
@@ -15,6 +17,7 @@ namespace SmartTickets.Infrastructure.Services;
 
 public sealed class ReportService : IReportService
 {
+    private static readonly TimeSpan ReportRunLifetime = TimeSpan.FromMinutes(30);
     private readonly IReportDataQueryService _dataQueryService;
     private readonly ReportKpiService _kpiService;
     private readonly ReportPredictiveAggregationService? _predictiveAggregationService;
@@ -32,6 +35,8 @@ public sealed class ReportService : IReportService
     private readonly ITopsisRankingService? _topsisRankingService;
     private readonly IModelProvider? _modelProvider;
     private readonly MlOptions? _mlOptions;
+    private readonly IMemoryCache? _reportRunCache;
+    private readonly TimeProvider _timeProvider;
 
     public ReportService(IReportDataQueryService dataQueryService)
         : this(dataQueryService, new ReportKpiService(), null, null, null, null, null, null, null, null)
@@ -59,7 +64,9 @@ public sealed class ReportService : IReportService
         IReportNarrativeCoverageValidator? coverageValidator = null,
         IReportNarrativeContextValidator? contextValidator = null,
         IRuleEngine? ruleEngine = null,
-        ReportFindingGateService? findingGateService = null)
+        ReportFindingGateService? findingGateService = null,
+        IMemoryCache? reportRunCache = null,
+        TimeProvider? timeProvider = null)
     {
         _dataQueryService = dataQueryService ?? throw new ArgumentNullException(nameof(dataQueryService));
         _kpiService = kpiService ?? throw new ArgumentNullException(nameof(kpiService));
@@ -79,6 +86,8 @@ public sealed class ReportService : IReportService
         _topsisRankingService = topsisRankingService;
         _modelProvider = modelProvider;
         _mlOptions = mlOptions?.Value;
+        _reportRunCache = reportRunCache;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<ReportResponseDto> GetReportAsync(
@@ -86,7 +95,7 @@ public sealed class ReportService : IReportService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var referenceTime = DateTime.UtcNow;
+        var referenceTime = _timeProvider.GetUtcNow().UtcDateTime;
         var predictiveAsOf = referenceTime;
         var period = ReportPeriodHelper.Resolve(
             request.From,
@@ -95,8 +104,8 @@ public sealed class ReportService : IReportService
             referenceTime);
         var dataRequest = new ReportRequestDto
         {
-            From = request.From.HasValue || request.To.HasValue ? request.From : period.From,
-            To = request.From.HasValue || request.To.HasValue ? request.To : period.To,
+            From = request.From,
+            To = request.To,
             TimeZone = period.TimeZone,
             Status = request.Status,
             Priority = request.Priority,
@@ -278,9 +287,7 @@ public sealed class ReportService : IReportService
             .ThenBy(item => item.TicketId)
             .ToList();
         var riskTicketTotalCount = riskTicketsQuery.Count;
-        var pagedRiskTickets = riskTicketsQuery
-            .Skip((normalizedRiskPage - 1) * normalizedRiskPageSize)
-            .Take(normalizedRiskPageSize)
+        var allRiskTickets = riskTicketsQuery
             .Select(item => new ReportSlaRiskTicketDto
             {
                 TicketId = item.TicketId,
@@ -293,6 +300,16 @@ public sealed class ReportService : IReportService
                 RiskLevel = item.SlaRiskLevel ?? "UNKNOWN",
                 SlaTarget = item.SlaTarget
             }).ToList();
+        var riskTicketStartIndex = (long)(normalizedRiskPage - 1) * normalizedRiskPageSize;
+        var pagedRiskTickets = riskTicketStartIndex >= allRiskTickets.Count
+            ? new List<ReportSlaRiskTicketDto>()
+            : allRiskTickets
+                .Skip((int)riskTicketStartIndex)
+                .Take(normalizedRiskPageSize)
+                .ToList();
+        var reportRunId = _reportRunCache is null || _predictiveAggregationService is null
+            ? null
+            : Guid.NewGuid().ToString("N");
         var predictiveSla = new ReportPredictiveSlaDto
         {
             PopulationTotal = predictive.PopulationTotal,
@@ -321,6 +338,7 @@ public sealed class ReportService : IReportService
             RiskTicketTotalCount = riskTicketTotalCount,
             RiskTicketPage = normalizedRiskPage,
             RiskTicketPageSize = normalizedRiskPageSize,
+            ReportRunId = reportRunId,
             PredictiveAsOf = predictive.PredictiveAsOf,
             ModelVersion = predictive.SlaModelVersion,
             RiskDefinition = "SLA_PREDICTED_VERDICT_TRUE"
@@ -549,96 +567,97 @@ public sealed class ReportService : IReportService
         if (narrativeErrors.Count > 0)
             throw new InvalidOperationException(
                 $"Report narrative context validation failed: {string.Join("; ", narrativeErrors)}");
+        if (reportRunId is not null)
+        {
+            var expiresAtUtc = _timeProvider.GetUtcNow().UtcDateTime.Add(ReportRunLifetime);
+            _reportRunCache!.Set(
+                BuildReportRunCacheKey(reportRunId),
+                new ReportRiskTicketRun(response.PredictiveSla, allRiskTickets, expiresAtUtc),
+                new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = ReportRunLifetime
+                });
+        }
         return response;
     }
 
-    public async Task<ReportPredictiveSlaDto> GetSlaRiskTicketsAsync(
+    public Task<ReportPredictiveSlaDto> GetSlaRiskTicketsAsync(
         ReportRequestDto request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-
-        var referenceTime = DateTime.UtcNow;
-        if (_predictiveAggregationService is null)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.ReportRunId))
+            throw new ArgumentException("ReportRunId is required to retrieve a report page.", nameof(request));
+        if (_reportRunCache is null ||
+            !_reportRunCache.TryGetValue(
+                BuildReportRunCacheKey(request.ReportRunId),
+                out var cachedRun) ||
+            cachedRun is not ReportRiskTicketRun reportRun)
+            throw new ReportRunUnavailableException(request.ReportRunId);
+        if (reportRun.ExpiresAtUtc <= _timeProvider.GetUtcNow().UtcDateTime)
         {
-            var emptyPageSize = Math.Clamp(request.RiskTicketPageSize, 1, 500);
-            return new ReportPredictiveSlaDto
-            {
-                RiskTickets = new List<ReportSlaRiskTicketDto>(),
-                RiskTicketTotalCount = 0,
-                RiskTicketPage = Math.Max(1, request.RiskTicketPage),
-                RiskTicketPageSize = emptyPageSize,
-                PredictiveAsOf = referenceTime
-            };
+            _reportRunCache.Remove(BuildReportRunCacheKey(request.ReportRunId));
+            throw new ReportRunUnavailableException(request.ReportRunId);
         }
-
-        var predictive = await _predictiveAggregationService
-            .AggregateAsync(referenceTime, request, cancellationToken)
-            .ConfigureAwait(false);
 
         var normalizedPage = Math.Max(1, request.RiskTicketPage);
         var normalizedPageSize = Math.Clamp(request.RiskTicketPageSize, 1, 500);
-        var riskTickets = predictive.Snapshots
-            .Where(item => item.SlaPredictedBreach == true)
-            .Where(item => string.IsNullOrWhiteSpace(request.RiskTicketSearch)
-                || item.Title.Contains(request.RiskTicketSearch, StringComparison.OrdinalIgnoreCase)
-                || item.ClientLabel.Contains(request.RiskTicketSearch, StringComparison.OrdinalIgnoreCase)
-                || item.CategoryLabel.Contains(request.RiskTicketSearch, StringComparison.OrdinalIgnoreCase)
-                || item.AgentLabel.Contains(request.RiskTicketSearch, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(item => item.SlaProbability)
-            .ThenBy(item => item.TicketId)
-            .ToList();
+        return Task.FromResult(CreateRiskTicketPage(reportRun, normalizedPage, normalizedPageSize));
+    }
 
-        var pagedRiskTickets = riskTickets
-            .Skip((normalizedPage - 1) * normalizedPageSize)
-            .Take(normalizedPageSize)
-            .Select(item => new ReportSlaRiskTicketDto
-            {
-                TicketId = item.TicketId,
-                Title = item.Title,
-                Client = item.ClientLabel,
-                Category = item.CategoryLabel,
-                Agent = item.AgentLabel,
-                Priority = item.Priority,
-                Probability = item.SlaProbability!.Value,
-                RiskLevel = item.SlaRiskLevel ?? "UNKNOWN",
-                SlaTarget = item.SlaTarget
-            })
-            .ToList();
+    private static string BuildReportRunCacheKey(string reportRunId) =>
+        $"report-risk-tickets:{reportRunId}";
 
-        var slaSnapshots = predictive.Snapshots
-            .Where(item => item.SlaProbability.HasValue && item.SlaRiskLevel is not null)
-            .ToList();
+    private static ReportPredictiveSlaDto CreateRiskTicketPage(
+        ReportRiskTicketRun reportRun,
+        int page,
+        int pageSize)
+    {
+        var summary = reportRun.Summary;
+        var startIndex = (long)(page - 1) * pageSize;
+        var tickets = startIndex >= reportRun.RiskTickets.Count
+            ? new List<ReportSlaRiskTicketDto>()
+            : reportRun.RiskTickets.Skip((int)startIndex).Take(pageSize).ToList();
 
         return new ReportPredictiveSlaDto
         {
-            PopulationTotal = predictive.PopulationTotal,
-            PopulationEligible = predictive.SlaPopulationEligible,
-            AlreadyOverdueCount = predictive.SlaAlreadyOverdueCount,
-            OutOfDomainCount = predictive.SlaPredictionsOutOfDomain,
-            MissingThresholdCount = predictive.SlaMissingThresholdCount,
-            ZeroThresholdCount = predictive.SlaZeroThresholdCount,
-            NegativeThresholdCount = predictive.SlaNegativeThresholdCount,
-            PredictionsSucceeded = predictive.SlaPredictionsSucceeded,
-            PredictionsFailed = predictive.SlaPredictionsFailed,
-            Coverage = Percentage(predictive.SlaPredictionsSucceeded, predictive.SlaPopulationEligible),
-            RiskCount = predictive.SlaRiskCount,
-            RiskRate = Percentage(predictive.SlaRiskCount, predictive.SlaPredictionsSucceeded),
-            RiskDistribution = predictive.SlaRiskDistribution,
-            PredictiveAsOf = predictive.PredictiveAsOf,
-            ModelVersion = predictive.SlaModelVersion,
-            CriticalCount = predictive.SlaRiskDistribution.GetValueOrDefault("Critique"),
-            CriticalRiskCount = predictive.SlaCriticalRiskCount,
-            AverageProbability = slaSnapshots.Count == 0
-                ? null
-                : slaSnapshots.Average(item => item.SlaProbability!.Value),
-            RiskTickets = pagedRiskTickets,
-            RiskTicketTotalCount = riskTickets.Count,
-            RiskTicketPage = normalizedPage,
-            RiskTicketPageSize = normalizedPageSize,
-            RiskDefinition = "SLA_PREDICTED_VERDICT_TRUE"
+            PopulationTotal = summary.PopulationTotal,
+            PopulationEligible = summary.PopulationEligible,
+            AlreadyOverdueCount = summary.AlreadyOverdueCount,
+            OutOfDomainCount = summary.OutOfDomainCount,
+            MissingThresholdCount = summary.MissingThresholdCount,
+            ZeroThresholdCount = summary.ZeroThresholdCount,
+            NegativeThresholdCount = summary.NegativeThresholdCount,
+            PredictionsSucceeded = summary.PredictionsSucceeded,
+            PredictionsFailed = summary.PredictionsFailed,
+            Coverage = summary.Coverage,
+            RiskCount = summary.RiskCount,
+            RiskRate = summary.RiskRate,
+            RiskDistribution = summary.RiskDistribution,
+            PredictiveAsOf = summary.PredictiveAsOf,
+            ModelVersion = summary.ModelVersion,
+            RiskDefinition = summary.RiskDefinition,
+            RiskLevels = summary.RiskLevels,
+            CriticalCount = summary.CriticalCount,
+            CriticalRiskCount = summary.CriticalRiskCount,
+            AverageProbability = summary.AverageProbability,
+            ByCategory = summary.ByCategory,
+            ByAgent = summary.ByAgent,
+            ProbabilityBuckets = summary.ProbabilityBuckets,
+            PriorityHeatmap = summary.PriorityHeatmap,
+            RiskTickets = tickets,
+            RiskTicketTotalCount = reportRun.RiskTickets.Count,
+            RiskTicketPage = page,
+            RiskTicketPageSize = pageSize,
+            ReportRunId = summary.ReportRunId
         };
     }
+
+    private sealed record ReportRiskTicketRun(
+        ReportPredictiveSlaDto Summary,
+        IReadOnlyList<ReportSlaRiskTicketDto> RiskTickets,
+        DateTime ExpiresAtUtc);
 
     private ReportModelMetricsDto BuildModelMetrics()
     {
@@ -737,52 +756,60 @@ public sealed class ReportService : IReportService
             appliedFilters.Add("AgentId");
         }
 
-        var tickets = await query
-            .Include(ticket => ticket.Client)
-            .Include(ticket => ticket.AgentPrincipal)
-            .Include(ticket => ticket.Intervention)
-            .Include(ticket => ticket.Collaborateurs)
-            .AsSplitQuery()
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+        IReadOnlyCollection<Ticket> tickets;
+        if (predictive.CandidateTickets is { } candidates)
+        {
+            tickets = candidates;
+        }
+        else
+        {
+            tickets = await query
+                .Include(ticket => ticket.Client)
+                .Include(ticket => ticket.AgentPrincipal)
+                .Include(ticket => ticket.Intervention)
+                .Include(ticket => ticket.Collaborateurs)
+                .AsSplitQuery()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
         var predictiveSnapshots = predictive.Snapshots
-            .Where(snapshot => snapshot.SlaProbability.HasValue || snapshot.SlaAlreadyOverdue)
-            .Select(snapshot => new PredictiveTicketSnapshot
+            .Select(snapshot =>
             {
-                TicketId = snapshot.TicketId,
-                Title = snapshot.Title,
-                ClientId = 0,
-                ClientName = snapshot.ClientLabel,
-                AgentId = snapshot.AgentId,
-                AgentName = snapshot.AgentLabel,
-                CategoryId = snapshot.CategoryId,
-                CategoryName = snapshot.CategoryLabel,
-                Priority = Enum.TryParse<TicketPriority>(snapshot.Priority, true, out var priority)
-                    ? priority
-                    : TicketPriority.Medium,
-                CreatedAt = snapshot.SlaTarget,
-                SlaPredictionAvailable = snapshot.SlaEligible || snapshot.SlaAlreadyOverdue,
-                SlaAlreadyOverdue = snapshot.SlaAlreadyOverdue,
-                SlaRiskScore = snapshot.SlaProbability,
-                SlaRiskLevel = ParseSlaRiskLevel(snapshot.SlaRiskLevel),
-                SlaRemainingHours = null,
-                SatisfactionPredictionAvailable = snapshot.SatisfactionScore.HasValue,
-                PredictedSatisfaction = snapshot.SatisfactionScore,
-                PredictedSatisfactionLevel = snapshot.SatisfactionScore.HasValue
-                    ? MapSatisfactionLevel(snapshot.SatisfactionScore.Value)
-                    : null,
-                TopsisEligible = (snapshot.SlaEligible || snapshot.SlaAlreadyOverdue)
-                    && snapshot.SatisfactionScore.HasValue
+                var hasSlaAssessment = snapshot.SlaAlreadyOverdue || snapshot.SlaProbability.HasValue;
+                return new PredictiveTicketSnapshot
+                {
+                    TicketId = snapshot.TicketId,
+                    Title = snapshot.Title,
+                    ClientId = 0,
+                    ClientName = snapshot.ClientLabel,
+                    AgentId = snapshot.AgentId,
+                    AgentName = snapshot.AgentLabel,
+                    CategoryId = snapshot.CategoryId,
+                    CategoryName = snapshot.CategoryLabel,
+                    Priority = Enum.TryParse<TicketPriority>(snapshot.Priority, true, out var priority)
+                        ? priority
+                        : TicketPriority.Medium,
+                    CreatedAt = snapshot.SlaTarget,
+                    SlaPredictionAvailable = hasSlaAssessment,
+                    SlaAlreadyOverdue = snapshot.SlaAlreadyOverdue,
+                    SlaRiskScore = snapshot.SlaProbability,
+                    SlaRiskLevel = ParseSlaRiskLevel(snapshot.SlaRiskLevel),
+                    SlaRemainingHours = null,
+                    SatisfactionPredictionAvailable = snapshot.SatisfactionScore.HasValue,
+                    PredictedSatisfaction = snapshot.SatisfactionScore,
+                    PredictedSatisfactionLevel = snapshot.SatisfactionScore.HasValue
+                        ? MapSatisfactionLevel(snapshot.SatisfactionScore.Value)
+                        : null,
+                    TopsisEligible = hasSlaAssessment
+                        && snapshot.SatisfactionScore.HasValue
+                };
             })
             .ToArray();
 
-        var summary = predictiveSnapshots.Length > 0
-            ? await _topsisRankingService
-                .RankWithSummaryAsync(tickets, predictiveSnapshots, topN: 0, asOf: asOf, cancellationToken)
-                .ConfigureAwait(false)
-            : await _topsisRankingService
-                .RankWithSummaryAsync(tickets, topN: 0, asOf: asOf)
-                .ConfigureAwait(false);
+        var summary = await _topsisRankingService
+            .RankWithSummaryAsync(tickets, predictiveSnapshots, topN: 0, asOf: asOf, cancellationToken)
+            .ConfigureAwait(false);
+        var rankedTicketIds = summary.Rankings.Select(ranking => ranking.TicketId).ToHashSet();
 
         return new ReportTopsisDto
         {
@@ -813,7 +840,18 @@ public sealed class ReportService : IReportService
                 EstimatedDurationMinutes = ranking.DureeEstimeeMinutes,
                 SlaPredictionAvailable = ranking.SlaPredictionAvailable,
                 SatisfactionPredictionAvailable = ranking.SatisfactionPredictionAvailable
-            }).ToList()
+            }).ToList(),
+            UnrankedTickets = tickets
+                .Where(ticket => !rankedTicketIds.Contains(ticket.Id))
+                .Select(ticket => new ReportTopsisUnrankedTicketDto
+                {
+                    TicketId = ticket.Id,
+                    Title = ticket.Titre,
+                    Client = ticket.Client?.RaisonSociale ?? string.Empty,
+                    Priority = ticket.Priorite.ToString(),
+                    Reason = "Aucun motif détaillé n’est fourni par le moteur de classement."
+                })
+                .ToList()
         };
     }
 
@@ -930,22 +968,24 @@ public sealed class ReportService : IReportService
         DateTime referenceTime,
         CancellationToken cancellationToken)
     {
-        if (!request.From.HasValue || !request.To.HasValue)
+        if (!request.From.HasValue && !request.To.HasValue)
         {
             var timezone = request.TimeZone ?? ReportPeriodHelper.DefaultTimeZone;
             if (!string.Equals(timezone, ReportPeriodHelper.DefaultTimeZone, StringComparison.OrdinalIgnoreCase))
                 return null;
             var current = ReportPeriodHelper.Resolve(null, null, timezone, referenceTime);
             var previousPeriod = ReportPeriodHelper.ResolvePreviousThreeMonths(
-                current.From,
-                current.To,
+                current.From!.Value,
+                current.To!.Value,
                 timezone);
+            var defaultPreviousFromLocal = ReportPeriodHelper.ConvertToLocalTime(previousPeriod.From, timezone);
+            var defaultPreviousToLocal = ReportPeriodHelper.ConvertToLocalTime(previousPeriod.To, timezone).AddDays(-1);
             return await _dataQueryService.GetSnapshotAsync(
                 new ReportRequestDto
                 {
-                    From = previousPeriod.From,
-                    To = previousPeriod.To.AddDays(-1),
-                    TimeZone = "UTC",
+                    From = defaultPreviousFromLocal,
+                    To = defaultPreviousToLocal,
+                    TimeZone = timezone,
                     Status = request.Status,
                     Priority = request.Priority,
                     Category = request.Category,
@@ -955,6 +995,9 @@ public sealed class ReportService : IReportService
                 cancellationToken).ConfigureAwait(false);
         }
 
+        if (!request.From.HasValue || !request.To.HasValue)
+            return null;
+
         var customTimezone = request.TimeZone ?? "UTC";
         var customCurrent = ReportPeriodHelper.Resolve(
             request.From,
@@ -962,8 +1005,8 @@ public sealed class ReportService : IReportService
             customTimezone,
             referenceTime);
         var previous = ReportPeriodHelper.ResolvePreviousPeriod(
-            customCurrent.From,
-            customCurrent.To,
+            customCurrent.From!.Value,
+            customCurrent.To!.Value,
             customTimezone);
         var previousFromLocal = ReportPeriodHelper.ConvertToLocalTime(previous.From, customTimezone);
         var previousToLocal = ReportPeriodHelper.ConvertToLocalTime(previous.To, customTimezone);
@@ -981,5 +1024,13 @@ public sealed class ReportService : IReportService
             },
             referenceTime,
             cancellationToken).ConfigureAwait(false);
+    }
+}
+
+public sealed class ReportRunUnavailableException : InvalidOperationException
+{
+    public ReportRunUnavailableException(string reportRunId)
+        : base($"Report run '{reportRunId}' is unavailable or has expired. Reload the report.")
+    {
     }
 }

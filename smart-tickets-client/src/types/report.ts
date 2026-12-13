@@ -14,6 +14,7 @@ export interface ReportRequest extends ReportFilters {
   riskTicketPage?: number;
   riskTicketPageSize?: number;
   riskTicketSearch?: string;
+  reportRunId?: string;
 }
 
 export interface ReportResponse {
@@ -51,8 +52,8 @@ export interface ReportResponse {
 export interface ReportMetadata {
   generatedAt: string;
   referenceTime: string;
-  from: string;
-  to: string;
+  from: string | null;
+  to: string | null;
   timeZone: string;
   dataScope: string;
   filters: ReportFilters;
@@ -218,9 +219,19 @@ export interface ReportTopsis {
     satisfactionUnavailable: number;
     invalidSlaProbability: number;
     invalidSatisfactionScore: number;
+    estimatedDurationUnavailable: number | null;
   };
   predictiveAsOf: string | null;
   rankings: ReportTopsisItem[];
+  unrankedTickets: ReportTopsisUnrankedTicket[];
+}
+
+export interface ReportTopsisUnrankedTicket {
+  ticketId: number;
+  title: string;
+  client: string;
+  priority: string;
+  reason: string;
 }
 
 export interface ReportTopsisItem {
@@ -264,6 +275,7 @@ export interface ReportPredictiveSla {
   riskTicketTotalCount: number;
   riskTicketPage: number;
   riskTicketPageSize: number;
+  reportRunId?: string | null;
 }
 
 export interface ReportSlaRiskGroup {

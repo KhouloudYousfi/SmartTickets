@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartTickets.Core.DTOs.Report;
 using SmartTickets.Core.Interfaces;
+using SmartTickets.Infrastructure.Services;
 
 namespace SmartTickets.Api.Controllers;
 
@@ -37,6 +38,7 @@ public sealed class ReportController : ControllerBase
     [HttpGet("risk-tickets")]
     [ProducesResponseType(typeof(ReportPredictiveSlaDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status410Gone)]
     public async Task<ActionResult<ReportPredictiveSlaDto>> GetSlaRiskTickets(
         [FromQuery] ReportRequestDto request,
         CancellationToken cancellationToken)
@@ -44,6 +46,14 @@ public sealed class ReportController : ControllerBase
         try
         {
             return Ok(await _reportService.GetSlaRiskTicketsAsync(request, cancellationToken));
+        }
+        catch (ReportRunUnavailableException exception)
+        {
+            return StatusCode(StatusCodes.Status410Gone, new
+            {
+                error = "ReportRunUnavailable",
+                message = exception.Message
+            });
         }
         catch (ArgumentException exception)
         {

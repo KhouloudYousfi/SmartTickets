@@ -39,8 +39,8 @@ public sealed class ReportPreviousPeriodTests
             Utc(2027, 1, 1, 12));
 
         var previous = ReportPeriodHelper.ResolvePreviousPeriod(
-            current.From,
-            current.To,
+            current.From!.Value,
+            current.To!.Value,
             ReportPeriodHelper.DefaultTimeZone);
 
         Assert.Equal(Utc(fromYear, fromMonth, fromDay).AddHours(-1), current.From);
@@ -60,8 +60,8 @@ public sealed class ReportPreviousPeriodTests
             Utc(2026, 5, 21, 12));
 
         var previous = ReportPeriodHelper.ResolvePreviousThreeMonths(
-            current.From,
-            current.To,
+            current.From!.Value,
+            current.To!.Value,
             ReportPeriodHelper.DefaultTimeZone);
 
         Assert.Equal(Utc(2025, 10, 31, 23), previous.From);
@@ -92,6 +92,78 @@ public sealed class ReportPreviousPeriodTests
         Assert.Equal(1d, FindKpi(response, "TotalTickets").PreviousValue);
         Assert.Equal(0d, FindKpi(response, "ActiveTickets").Value);
         Assert.Equal(1d, FindKpi(response, "ActiveTickets").PreviousValue);
+    }
+
+    [Fact]
+    public async Task DefaultTunisReportIncludesTheLastCivilDayWithoutShiftingItsRange()
+    {
+        await using var db = CreateContext();
+        var lastDayTicket = Ticket(1, TicketStatus.Ouvert, Utc(2026, 10, 31, 22));
+        var precedingTicket = Ticket(2, TicketStatus.Ouvert, Utc(2026, 7, 30, 23).AddMinutes(30));
+        precedingTicket.Priorite = TicketPriority.Low;
+        var previousPeriodLastDayTicket = Ticket(3, TicketStatus.Ouvert, Utc(2026, 7, 31, 22));
+        var previousPeriodPrecedingTicket = Ticket(4, TicketStatus.Ouvert, Utc(2026, 4, 30, 23).AddMinutes(30));
+        previousPeriodPrecedingTicket.Priorite = TicketPriority.Low;
+        db.Tickets.AddRange(
+            lastDayTicket,
+            precedingTicket,
+            previousPeriodLastDayTicket,
+            previousPeriodPrecedingTicket);
+        await db.SaveChangesAsync();
+
+        var reportService = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: new ManualTimeProvider(Utc(2026, 11, 15, 12)));
+
+        var response = await reportService.GetReportAsync(
+            new ReportRequestDto
+            {
+                TimeZone = ReportPeriodHelper.DefaultTimeZone,
+                Priority = new[] { TicketPriority.High }
+            });
+
+        Assert.Equal(Utc(2026, 7, 31, 23), response.Metadata.From);
+        Assert.Equal(Utc(2026, 10, 31, 23), response.Metadata.To);
+        Assert.Equal(1d, FindKpi(response, "TotalTickets").Value);
+        Assert.Equal(1d, FindKpi(response, "TotalTickets").PreviousValue);
+    }
+
+    [Fact]
+    public async Task DefaultUtcReportUsesTheSameResolvedWindowForItsPopulation()
+    {
+        await using var db = CreateContext();
+        var lastDayTicket = Ticket(1, TicketStatus.Ouvert, Utc(2026, 10, 31, 12));
+        var precedingTicket = Ticket(2, TicketStatus.Ouvert, Utc(2026, 7, 31, 0).AddMinutes(30));
+        precedingTicket.Priorite = TicketPriority.Low;
+        db.Tickets.AddRange(
+            lastDayTicket,
+            precedingTicket);
+        await db.SaveChangesAsync();
+
+        var reportService = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: new ManualTimeProvider(Utc(2026, 11, 15, 12)));
+
+        var response = await reportService.GetReportAsync(
+            new ReportRequestDto
+            {
+                TimeZone = "UTC",
+                Priority = new[] { TicketPriority.High }
+            });
+
+        Assert.Equal(Utc(2026, 8, 1), response.Metadata.From);
+        Assert.Equal(Utc(2026, 11, 1), response.Metadata.To);
+        Assert.Equal(1d, FindKpi(response, "TotalTickets").Value);
     }
 
     private static AppDbContext CreateContext()

@@ -151,10 +151,16 @@ describe('report narrative presentation', () => {
         satisfactionPredictiveScope: 'CURRENT_PREDICTED_SATISFACTION_POPULATION',
         predictiveAsOf: '2026-02-01T04:30:00Z',
       },
+      satisfaction: {
+        real: {
+          population: 2500,
+          noteCount: 2044,
+        },
+      },
     } as never;
     const content = buildMethodologyContent(report);
+    expect(content.scope).toContain('Période de création historique : 01 janvier 2026 au 31 janvier 2026.');
     expect(content.scope).toContain('01 janvier 2026 au 31 janvier 2026');
-    expect(content.scope).toContain('période de création historique');
     expect(content.scope).toContain('tableaux mensuels de durée de résolution et de SLA');
     expect(content.scope).toContain('chaque taux SLA utilise son dénominateur admissible');
     expect(content.scope).toContain('les tickets ouverts admissibles à la prédiction de satisfaction');
@@ -163,6 +169,7 @@ describe('report narrative presentation', () => {
     expect(content.scope).not.toContain('18.Œ');
     expect(content.nature).toContain('créations');
     expect(content.nature).toContain('notes');
+    expect(content.nature).toContain('authenticité comme avis client n’est pas vérifiée');
     expect(content.nature).toContain('SLA historiques');
     expect(content.nature).not.toContain('OBSERVED');
     expect(content.nature).not.toContain('DERIVED');
@@ -171,10 +178,13 @@ describe('report narrative presentation', () => {
     expect(content.mechanisms).toContain('tickets à examiner');
     expect(content.mechanisms).not.toContain('dossiers');
     expect(content.limitations).toHaveLength(7);
-    expect(content.limitations.join(' ')).toContain('ne permettent pas d’établir une tendance historique');
-    expect(content.limitations.join(' ')).toContain('2 044 tickets clôturés éligibles disposent d’une note');
-    expect(content.limitations.join(' ')).toContain('période la plus récente peut être incomplète');
-    expect(content.limitations.join(' ')).toContain('pas leur calibration ni leur exactitude');
+    const limitationsText = content.limitations.join(' ').replace(/\s+/g, ' ');
+    expect(limitationsText).toContain('ne permettent pas d’établir une tendance historique');
+    expect(limitationsText).toContain(
+      'La population éligible au relevé de satisfaction comprend 2 500 tickets clôturés : 2 044 ont une note valide de 1 à 5 et 456 n’en ont pas.',
+    );
+    expect(limitationsText).toContain('période la plus récente peut être incomplète');
+    expect(limitationsText).toContain('pas leur calibration ni leur exactitude');
   });
 
   it('formats the exclusive report end as the last included day and exposes the closure cohort denominator', () => {
@@ -185,6 +195,37 @@ describe('report narrative presentation', () => {
         items: [{ key: 'ClosureRate', value: 95, numerator: 19, populationCount: 20 }],
       },
     } as never)).toBe('19 / 20 (95 %)');
+  });
+
+  it('labels open report periods without inventing a date boundary', () => {
+    expect(formatReportPeriod('2026-01-15T00:00:00Z', null, 'UTC'))
+      .toBe('À partir du 15 janvier 2026, sans borne supérieure');
+    expect(formatReportPeriod(null, '2026-02-01T00:00:00Z', 'UTC'))
+      .toBe('Jusqu’au 31 janvier 2026');
+    expect(formatReportPeriod(null, null, 'UTC'))
+      .toBe('Tout l’historique disponible');
+  });
+
+  it('uses the open period label directly in methodology without adding a false lower bound', () => {
+    const report = {
+      metadata: {
+        from: null,
+        to: '2026-02-01T00:00:00Z',
+        referenceTime: '2026-02-02T00:00:00Z',
+        timeZone: 'UTC',
+      },
+      scopes: {
+        analyticsScope: 'FILTERED_CREATION_POPULATION',
+        predictiveScope: 'CURRENT_SLA_ELIGIBLE_PREDICTIVE_TICKETS',
+        satisfactionPredictiveScope: 'CURRENT_PREDICTED_SATISFACTION_POPULATION',
+        predictiveAsOf: null,
+      },
+      satisfaction: { real: { population: 0, noteCount: 0 } },
+    } as never;
+
+    const scope = buildMethodologyContent(report).scope;
+    expect(scope).toContain('Période de création historique : Jusqu’au 31 janvier 2026.');
+    expect(scope).not.toContain('s’étend du Jusqu’au');
   });
 
   it('converts the predicted satisfaction score to a percentage and omits the model card', () => {
@@ -497,7 +538,7 @@ describe('report narrative presentation', () => {
     expect(narrative.insight).toContain('100 tickets');
     expect(narrative.vigilance).toContain('défavorables');
     expect(narrative.action).toContain('confirmer les enregistrements');
-    expect(narrative.limitation).toContain('ne représentent pas nécessairement tous');
+    expect(narrative.limitation).toContain('leur représentativité n’est pas établie');
   });
 
   it('builds a result-led integrated narrative for all twelve report charts', () => {
@@ -607,6 +648,9 @@ describe('report narrative presentation', () => {
     expect([...narratives.values()]).toEqual(paragraphs);
     expect(narratives.get('sla-risk-distribution')).toContain('population totale=14');
     expect(narratives.get('sla-risk-distribution')).toContain('seuil SLA absent=2');
+    expect(narratives.get('satisfaction-real-distribution')).toContain(
+      'leur authenticité comme avis client n’est pas vérifiée',
+    );
     expect(narratives.get('sla-risk-probability-buckets')).not.toContain('Exclusions SLA');
     expect(() => buildReportChartNarratives({
       ...report,
@@ -806,7 +850,7 @@ describe('report narrative presentation', () => {
     expect(recorded).toContain('12 tickets clôturés éligibles');
     expect(recorded).toContain('10 ont une note et 2 n’en ont pas');
     expect(recorded).toContain('couverture 83,3 %');
-    expect(recorded).toContain('retours enregistrés');
+    expect(recorded).toContain('leur authenticité comme avis client n’est pas vérifiée');
     expect(recorded).not.toContain('satisfaction de tous les tickets');
     expect(predicted).toContain('scores de satisfaction prédits');
     expect(predicted).toContain('jamais des notes ou avis réellement enregistrés');

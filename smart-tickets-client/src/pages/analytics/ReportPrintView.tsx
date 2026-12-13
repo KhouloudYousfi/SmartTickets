@@ -1,7 +1,7 @@
 import { ReportNarrativeChart, ReportResponse } from '../../types/report';
 import { getReportChartKind, getReportChartSeriesColors } from './chartSemantics';
 import { chartSeriesColors } from '../../components/analytics/chartOptions';
-import { buildMethodologyContent, buildPredictedSatisfactionMetricItems, composeNarrativeParagraphs, formatClosureRateSummary, formatFrenchNumber, formatFrenchPercent, formatFrenchTopsisScore, formatReportDateTime, getReportChartNarrative, humanizeChartLabel, humanizeChartMetric, reportChartsForSection } from './narrativePresentation';
+import { buildMethodologyContent, buildPredictedSatisfactionMetricItems, composeNarrativeParagraphs, formatClosureRateSummary, formatFrenchNumber, formatFrenchPercent, formatFrenchTopsisScore, formatReportDateTime, formatReportPeriod, getReportChartNarrative, humanizeChartLabel, humanizeChartMetric, reportChartsForSection } from './narrativePresentation';
 import type { ReportChartNarratives } from './narrativePresentation';
 import { getEmptyActionPlanMessage, getFindingEvidence } from './reportUtils';
 
@@ -30,6 +30,13 @@ function displayPrintChartTitle(chart: ReportNarrativeChart) {
   return chart.chartId === 'workload-by-agent'
     ? 'Répartition des tickets clôturés par agent'
     : chart.title;
+}
+
+function printChartAxisTitle(chart: ReportNarrativeChart) {
+  if (chart.unit === '%') return '%';
+  if (chart.unit === 'minutes') return 'Minutes';
+  if (chart.unit === 'tickets') return 'Tickets';
+  return chart.unit;
 }
 
 const allowedPrintReviewFindingTypes = new Set([
@@ -97,7 +104,7 @@ function PrintSvgChart({ chart, narrative }: { chart: ReportNarrativeChart; narr
 
   if (chart.dataPoints.length === 0) {
     return <div className="report-chart print-chart mt-4 break-inside-avoid" data-chart-id={chart.chartId}>
-      <div className="mb-2 text-[10pt] font-semibold text-black">{displayPrintChartTitle(chart)}</div>
+      <div className="mb-2 text-[10pt] font-semibold text-[#332B24]">{displayPrintChartTitle(chart)}</div>
       <p className="text-[9pt]">Aucune valeur exploitable n’est disponible pour tracer ce graphique.</p>
       <p data-chart-narrative className="report-chart-narrative mt-2 text-[9pt] leading-5">{narrative}</p>
     </div>;
@@ -135,8 +142,8 @@ function PrintSvgChart({ chart, narrative }: { chart: ReportNarrativeChart; narr
         const labelY = height - (orderedLabels.length > 10 ? 112 : 22);
         const label = escapeSvgText(humanizeChartLabel(orderedLabels[entryIndex] ?? entry.label));
         const labelSvg = shouldRotateLabels
-          ? `<text x="${labelX}" y="${labelY}" text-anchor="end" transform="rotate(-45 ${labelX} ${labelY})" font-size="${orderedLabels.length > 10 ? 8 : 9}" fill="#111827">${label}</text>`
-          : `<text x="${labelX}" y="${labelY}" text-anchor="middle" font-size="9" fill="#111827">${label}</text>`;
+          ? `<text x="${labelX}" y="${labelY}" text-anchor="end" transform="rotate(-45 ${labelX} ${labelY})" font-size="${orderedLabels.length > 10 ? 8 : 9}" fill="#5E544A">${label}</text>`
+          : `<text x="${labelX}" y="${labelY}" text-anchor="middle" font-size="9" fill="#5E544A">${label}</text>`;
         return `<rect x="${barX}" y="${barY}" width="${barWidth}" height="${top + plotHeight - barY}" fill="${seriesColors[seriesIndex]}"/>${labelSvg}`;
         })).join('')
         : [...seriesMap.values()].flatMap((series, seriesIndex) => series.values.map((entry) => {
@@ -156,27 +163,31 @@ function PrintSvgChart({ chart, narrative }: { chart: ReportNarrativeChart; narr
     const labelY = height - (shouldRotateLabels ? 22 : 10);
     const text = escapeSvgText(humanizeChartLabel(label));
     return shouldRotateLabels
-      ? `<text x="${labelX}" y="${labelY}" text-anchor="end" transform="rotate(-45 ${labelX} ${labelY})" font-size="${isAgentChart && orderedLabels.length > 12 ? 7 : 9}" fill="#111827">${text}</text>`
-      : `<text x="${labelX}" y="${labelY}" text-anchor="middle" font-size="9" fill="#111827">${text}</text>`;
+      ? `<text x="${labelX}" y="${labelY}" text-anchor="end" transform="rotate(-45 ${labelX} ${labelY})" font-size="${isAgentChart && orderedLabels.length > 12 ? 7 : 9}" fill="#5E544A">${text}</text>`
+      : `<text x="${labelX}" y="${labelY}" text-anchor="middle" font-size="9" fill="#5E544A">${text}</text>`;
     }).join('');
   const legendSvg = [...seriesMap.values()].map((series, index) => `<text x="${left + index * 130}" y="14" font-size="10" fill="${seriesColors[index]}">${escapeSvgText(series.label)}</text>`).join('');
   const axisSvg = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
     const yPosition = top + plotHeight - ratio * plotHeight;
     const value = maxValue * ratio;
-    return `<line x1="${left}" y1="${yPosition}" x2="${width - right}" y2="${yPosition}" stroke="#d1d5db" stroke-dasharray="3 4"/><text x="${left - 7}" y="${yPosition + 4}" text-anchor="end" font-size="10" fill="#374151">${escapeSvgText(formatFrenchNumber(value))}</text>`;
+    return `<line x1="${left}" y1="${yPosition}" x2="${width - right}" y2="${yPosition}" stroke="#c8b9a8" stroke-dasharray="3 4"/><text x="${left - 7}" y="${yPosition + 4}" text-anchor="end" font-size="10" fill="#5E544A">${escapeSvgText(formatFrenchNumber(value))}</text>`;
   }).join('');
-  const svg = `<svg class="print-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeSvgText(displayPrintChartTitle(chart))}">${axisSvg}<line x1="${left}" y1="${top}" x2="${left}" y2="${top + plotHeight}" stroke="#111827"/><line x1="${left}" y1="${top + plotHeight}" x2="${width - right}" y2="${top + plotHeight}" stroke="#111827"/>${svgContent}${labelsSvg}${legendSvg}</svg>`;
+  const axisTitle = printChartAxisTitle(chart);
+  const axisTitleSvg = axisTitle
+    ? `<text x="16" y="${top + plotHeight / 2}" transform="rotate(-90 16 ${top + plotHeight / 2})" text-anchor="middle" font-size="10" fill="#5E544A">${escapeSvgText(axisTitle)}</text>`
+    : '';
+  const svg = `<svg class="print-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeSvgText(displayPrintChartTitle(chart))}">${axisTitleSvg}${axisSvg}<line x1="${left}" y1="${top}" x2="${left}" y2="${top + plotHeight}" stroke="#9E8874"/><line x1="${left}" y1="${top + plotHeight}" x2="${width - right}" y2="${top + plotHeight}" stroke="#9E8874"/>${svgContent}${labelsSvg}${legendSvg}</svg>`;
   return <div className={`report-chart print-chart mt-4 break-inside-avoid ${isSlaRiskChart ? 'report-sla-risk-chart' : ''} ${chart.chartId === 'sla-risk-by-agent' ? 'report-sla-risk-agent-chart' : ''}`} data-chart-id={chart.chartId}>
-    <div className="mb-2 text-[10pt] font-semibold text-black">{displayPrintChartTitle(chart)}</div>
+    <div className="mb-2 text-[10pt] font-semibold text-[#332B24]">{displayPrintChartTitle(chart)}</div>
     {chartKind === 'matrix' ? (
-      <div className="overflow-hidden border border-black text-[9pt]">
+      <div className="overflow-hidden border border-[#c8b9a8] text-[9pt]">
         <table className="w-full border-collapse">
-          <thead><tr><th className="border border-black p-1 text-left">Risque</th>{[...new Set(chart.dataPoints.map((point) => humanizeChartLabel(String(point.label).split(':')[1] || '')))].filter(Boolean).map((column) => <th key={column} className="border border-black p-1 text-center">{column}</th>)}</tr></thead>
+          <thead><tr><th className="border border-[#c8b9a8] p-1 text-left">Risque</th>{[...new Set(chart.dataPoints.map((point) => humanizeChartLabel(String(point.label).split(':')[1] || '')))].filter(Boolean).map((column) => <th key={column} className="border border-[#c8b9a8] p-1 text-center">{column}</th>)}</tr></thead>
           <tbody>{[...new Set(chart.dataPoints.map((point) => humanizeChartLabel(String(point.label).split(':')[0])))].map((row) => <tr key={row}>
-            <td className="border border-black p-1 font-semibold">{row}</td>
+            <td className="border border-[#c8b9a8] p-1 font-semibold">{row}</td>
             {[...new Set(chart.dataPoints.map((point) => humanizeChartLabel(String(point.label).split(':')[1] || '')))].filter(Boolean).map((column) => {
               const value = chart.dataPoints.find((point) => humanizeChartLabel(String(point.label).split(':')[0]) === row && humanizeChartLabel(String(point.label).split(':')[1] || '') === column)?.value;
-              return <td key={`${row}-${column}`} className="border border-black p-1 text-center">{value == null ? '—' : formatFrenchPercent(value)}</td>;
+              return <td key={`${row}-${column}`} className="border border-[#c8b9a8] p-1 text-center">{value == null ? '—' : formatFrenchPercent(value)}</td>;
             })}
           </tr>)}</tbody>
         </table>
@@ -191,7 +202,24 @@ function PrintTable({ report, id }: { report: ReportResponse; id: string }) {
   if (id === 'workload') return report.workload.agents.length === 0 ? null : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Agent / groupe</th><th>Actifs (périmètre)</th><th>Clôturés (cohorte)</th></tr></thead><tbody>{report.workload.agents.map((item) => <tr key={`${item.agentId}-${item.label}`}><td>{item.label}</td><td>{formatFrenchNumber(item.activeTickets)}</td><td>{formatFrenchNumber(item.closedTickets)}</td></tr>)}</tbody></table>;
   if (id === 'historical-sla') return report.sla.historicalTrends.length === 0 ? <p className="report-callout">Aucune série de tendance SLA historique n’est fournie par l’API.</p> : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Période</th><th>Éligibles</th><th>Conformes</th><th>Dépassements</th><th>Conformité</th></tr></thead><tbody>{report.sla.historicalTrends.map((item) => <tr key={item.period}><td>{item.period}</td><td>{formatFrenchNumber(item.eligibleCount)}</td><td>{formatFrenchNumber(item.compliantCount)}</td><td>{formatFrenchNumber(item.breachedCount)}</td><td>{item.complianceRate == null ? '—' : formatFrenchPercent(item.complianceRate)}</td></tr>)}</tbody></table>;
   if (id === 'current-sla-intelligence') return report.predictiveSla.riskTickets.length === 0 ? <p className="report-callout">Aucun ticket n’est renvoyé dans la liste de risques SLA courants.</p> : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Ticket</th><th>Agent</th><th>Priorité</th><th>Probabilité</th><th>Risque</th></tr></thead><tbody>{report.predictiveSla.riskTickets.map((item) => <tr key={item.ticketId}><td>#{item.ticketId} · {item.title}</td><td>{item.agent}</td><td>{item.priority}</td><td>{formatFrenchPercent(item.probability * 100)}</td><td>{item.riskLevel}</td></tr>)}</tbody></table>;
-  if (id === 'topsis') return report.topsis.rankings.length === 0 ? <p className="report-callout">Aucun ticket n’est classé. Population évaluée : {formatFrenchNumber(report.topsis.totalPopulation)} · éligibles : {formatFrenchNumber(report.topsis.eligibleForRanking)} · exclus : {formatFrenchNumber(report.topsis.excludedCount)}.</p> : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Rang</th><th>Ticket</th><th>Priorité</th><th>Score</th></tr></thead><tbody>{report.topsis.rankings.map((item) => <tr key={item.ticketId}><td>{item.rank}</td><td>#{item.ticketId} · {item.title}</td><td>{item.priority}</td><td>{formatFrenchTopsisScore(item.proximityCoefficient)}</td></tr>)}</tbody></table>;
+  if (id === 'topsis') return <>
+    <PrintMetricGrid items={[
+      ['Population évaluée', formatFrenchNumber(report.topsis.totalPopulation)],
+      ['Éligibles TOPSIS', formatFrenchNumber(report.topsis.eligibleForRanking)],
+      ['Exclus', formatFrenchNumber(report.topsis.excludedCount)],
+      ...(report.topsis.exclusions.estimatedDurationUnavailable != null && report.topsis.exclusions.estimatedDurationUnavailable > 0
+        ? [['Durée estimée indisponible', formatFrenchNumber(report.topsis.exclusions.estimatedDurationUnavailable)] as [string, string]]
+        : []),
+    ]} />
+    {report.topsis.rankings.length === 0
+      ? <p className="report-callout">Aucun ticket n’est classé dans la population éligible.</p>
+      : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Rang</th><th>Ticket</th><th>Priorité</th><th>Score</th></tr></thead><tbody>{report.topsis.rankings.map((item) => <tr key={item.ticketId}><td>{item.rank}</td><td>#{item.ticketId} · {item.title}</td><td>{item.priority}</td><td>{formatFrenchTopsisScore(item.proximityCoefficient)}</td></tr>)}</tbody></table>}
+    {report.topsis.unrankedTickets.length > 0 && <div className="report-callout mt-4">
+      <strong>Tickets non classés</strong>
+      <p>Aucun rang ni score TOPSIS n’est fourni pour ces tickets. Les motifs détaillés ne sont pas disponibles.</p>
+      <table className="mt-2 w-full text-left text-xs"><thead><tr><th>Ticket</th><th>Client</th><th>Priorité</th><th>Motif</th></tr></thead><tbody>{report.topsis.unrankedTickets.map((item) => <tr key={item.ticketId}><td>#{item.ticketId} · {item.title}</td><td>{item.client}</td><td>{item.priority}</td><td>{item.reason}</td></tr>)}</tbody></table>
+    </div>}
+  </>;
   return null;
 }
 
@@ -219,15 +247,16 @@ function ReportDataSummary({ id, report }: { id: string; report: ReportResponse 
     const closure = report.kpis.items.find((item) => item.key === 'ClosureRate');
     const closedBeforeEnd = closure?.numerator ?? null;
     const lateClosures = closedBeforeEnd == null ? null : report.kpis.closedTickets - closedBeforeEnd;
-    return <div className="report-callout"><strong>Indicateurs observés</strong><p>{formatFrenchNumber(report.kpis.totalTickets)} tickets créés dans la période · {formatFrenchNumber(report.kpis.closedTickets)} clôturés à date{report.kpis.activeTickets > 0 ? ` · ${formatFrenchNumber(report.kpis.activeTickets)} actifs à date` : ''} · clôture avant fin de période : {formatClosureRateSummary(report)}.</p>{lateClosures != null && lateClosures > 0 && <p>{formatFrenchNumber(lateClosures)} tickets supplémentaires ont été clôturés après la fin de la période de création historique; ils appartiennent à la cohorte créée entre août et octobre.</p>}</div>;
+    const creationPeriod = formatReportPeriod(report.metadata.from, report.metadata.to, report.metadata.timeZone);
+    return <div className="report-callout"><strong>Indicateurs observés</strong><p>{formatFrenchNumber(report.kpis.totalTickets)} tickets créés dans la période · {formatFrenchNumber(report.kpis.closedTickets)} clôturés à date{report.kpis.activeTickets > 0 ? ` · ${formatFrenchNumber(report.kpis.activeTickets)} actifs à date` : ''} · clôture avant fin de période : {formatClosureRateSummary(report)}.</p>{lateClosures != null && lateClosures > 0 && <p>{formatFrenchNumber(lateClosures)} tickets supplémentaires ont été clôturés après la fin de la période de création historique; ils appartiennent à la cohorte créée sur la période du {creationPeriod}.</p>}</div>;
   }
   if (id === 'activity') return report.kpis.totalTickets === 0 ? unavailable : <div className="report-callout"><strong>OBSERVÉ · Activité HelpDesk</strong><p>{formatFrenchNumber(report.kpis.totalTickets)} tickets créés dans la période · {formatFrenchNumber(report.kpis.closedTickets)} clôturés à date{report.kpis.activeTickets > 0 ? ` · ${formatFrenchNumber(report.kpis.activeTickets)} actifs à date` : ''}. Le taux de clôture avant la fin de période est calculé séparément : {formatClosureRateSummary(report)}.</p></div>;
-  if (id === 'resolution-time') return report.resolution.closedCount === 0 ? unavailable : <div className="report-callout"><strong>OBSERVÉ · Résolution</strong><p>Population clôturée valide : {formatFrenchNumber(report.resolution.closedCount)} · moyenne : {report.resolution.averageMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.averageMinutes)} min`} · médiane : {report.resolution.medianMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.medianMinutes)} min`} · P90 : {report.resolution.p90Minutes == null ? '—' : `${formatFrenchNumber(report.resolution.p90Minutes)} min`}.</p></div>;
+  if (id === 'resolution-time') return report.resolution.closedCount === 0 ? unavailable : <div className="report-callout"><strong>OBSERVÉ · Résolution</strong><p>Durées valides : {formatFrenchNumber(report.resolution.validDurationCount)} · moyenne : {report.resolution.averageMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.averageMinutes)} min`} · médiane : {report.resolution.medianMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.medianMinutes)} min`} · P90 : {report.resolution.p90Minutes == null ? '—' : `${formatFrenchNumber(report.resolution.p90Minutes)} min`}.</p></div>;
   if (id === 'historical-sla') return report.sla.totalEligibleTickets === 0 ? unavailable : <div className="report-callout"><strong>OBSERVÉ · SLA historique</strong><p>{formatFrenchNumber(report.sla.totalEligibleTickets)} tickets éligibles · {formatFrenchNumber(report.sla.compliantCount)} conformes · {formatFrenchNumber(report.sla.breachedCount)} dépassements · conformité {report.sla.complianceRate == null ? '—' : formatFrenchPercent(report.sla.complianceRate)}. Ces valeurs sont historiques.</p></div>;
   if (id === 'current-sla-intelligence') return <div className="report-callout"><strong>PRÉDICTION · Risque SLA actuel</strong><p>{formatFrenchNumber(report.predictiveSla.populationTotal)} tickets dans le périmètre de prédiction · {formatFrenchNumber(report.predictiveSla.populationEligible)} éligibles · {formatFrenchNumber(report.predictiveSla.predictionsSucceeded)} prédictions réussies · {formatFrenchNumber(report.predictiveSla.riskCount)} verdicts positifs · {report.predictiveSla.riskRate == null ? 'taux indisponible' : formatFrenchPercent(report.predictiveSla.riskRate)} · évaluation au {report.predictiveSla.predictiveAsOf ? formatReportDateTime(report.predictiveSla.predictiveAsOf, report.metadata.timeZone) : 'date de référence non disponible'}.</p></div>;
   if (id === 'real-satisfaction-notes') {
     const missing = Math.max(0, report.satisfaction.real.population - report.satisfaction.real.noteCount);
-    return <div className="report-callout"><strong>OBSERVÉ · Notes enregistrées</strong><p>{formatFrenchNumber(report.satisfaction.real.noteCount)} notes valides sur {formatFrenchNumber(report.satisfaction.real.population)} tickets clôturés éligibles · {formatFrenchNumber(missing)} sans note · couverture {report.satisfaction.real.coverage == null ? '—' : formatFrenchPercent(report.satisfaction.real.coverage)}. Source : Ticket.Note (notes valides de 1 à 5).</p>{report.satisfaction.real.distribution.length > 0 && <p>{report.satisfaction.real.distribution.map((item) => `${item.note}/5 : ${formatFrenchNumber(item.count)}`).join(' · ')}</p>}<p>La distribution des notes enregistrées ne présume pas que les répondants représentent tous les tickets clôturés.</p></div>;
+    return <div className="report-callout"><strong>OBSERVÉ · Notes enregistrées</strong><p>{formatFrenchNumber(report.satisfaction.real.noteCount)} notes valides sur {formatFrenchNumber(report.satisfaction.real.population)} tickets clôturés éligibles · {formatFrenchNumber(missing)} sans note · couverture {report.satisfaction.real.coverage == null ? '—' : formatFrenchPercent(report.satisfaction.real.coverage)}. Source : Ticket.Note (notes valides de 1 à 5).</p>{report.satisfaction.real.distribution.length > 0 && <p>{report.satisfaction.real.distribution.map((item) => `${item.note}/5 : ${formatFrenchNumber(item.count)}`).join(' · ')}</p>}<p>La provenance de ces valeurs comme avis clients authentiques n’est pas vérifiée; leur représentativité de l’ensemble des tickets clôturés n’est pas établie.</p></div>;
   }
   if (id === 'predicted-satisfaction') return <div className="report-callout"><strong>PRÉDICTION · Satisfaction actuelle</strong><p>{formatFrenchNumber(report.predictiveSatisfaction.predictionsSucceeded)} prédictions réussies sur {formatFrenchNumber(report.predictiveSatisfaction.populationEligible)} tickets éligibles · {formatFrenchNumber(report.predictiveSatisfaction.predictionsFailed)} échecs · couverture {report.predictiveSatisfaction.coverage == null ? '—' : formatFrenchPercent(report.predictiveSatisfaction.coverage)} · référence : {report.predictiveSatisfaction.predictiveAsOf ? formatReportDateTime(report.predictiveSatisfaction.predictiveAsOf, report.metadata.timeZone) : 'non fournie'}.</p><p>Les scores prédits ne sont pas des notes enregistrées par les clients; l’éligibilité est indépendante de celle du SLA.</p></div>;
   if (id === 'workload') {
@@ -255,7 +284,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
     'action-plan': ['action-plan'],
     'methodology-limitations': ['methodology-limitations', 'methodology', 'limitations'],
   };
-  return <article className="report-print-document hidden bg-white text-black print:block print:text-[10.5pt]">
+  return <article className="report-print-document hidden bg-white text-[#332B24] print:block print:text-[10.5pt]">
     <div className="report-print-page-background" aria-hidden="true" />
     <img className="report-print-background" src="/report-interior-reference.png" alt="" aria-hidden="true" />
     <section className="report-cover">
@@ -263,7 +292,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
       <div className="report-cover-content">
         <p className="report-eyebrow">ITANIS</p>
         <p className="report-cover-company">I T A n y S o l u t i o n .</p>
-        <h1><span className="report-title-smart">SMART</span> <span className="report-title-tickets">TICKETS</span></h1>
+        <h1><img className="report-cover-wordmark" src="/logo_smart_tickets.png" alt="SMART TICKETS" /></h1>
         <h2>Rapport Décisionnel Intelligent</h2>
         <p className="report-cover-subtitle">Performance HelpDesk, analyse prédictive et aide à la décision</p>
         <div className="report-cover-rule" />
@@ -271,7 +300,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
       </div>
     </section>
     <section className="report-toc">
-      <p className="report-eyebrow">SMART TICKETS</p><h1>Sommaire</h1>
+      <p className="report-eyebrow"><img className="report-toc-wordmark" src="/logo_smart_tickets.png" alt="SMART TICKETS" /></p><h1>Sommaire</h1>
       <ol>{sections.map(([id, title], index) => <li key={id}><a href={`#report-section-${id}`}><span>{String(index + 1).padStart(2, '0')}</span><strong>{title}</strong></a></li>)}</ol>
     </section>
     <div className="report-interior">
@@ -300,7 +329,9 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
               ? <p>Aucune alerte n’est disponible pour cette population.</p>
               : report.alerts.slice(0, 3).map((alert) => {
                 const reason = sanitizePrintReportText(alert.reason);
-                const action = sanitizePrintReportText(alert.recommendedAction);
+                const action = alert.id === 'ALERT_PREDICTIVE_SLA_RISK'
+                  ? undefined
+                  : sanitizePrintReportText(alert.recommendedAction);
                 return <article className="report-item" key={alert.id}>
                   <h4>{alert.title} · {alert.dataNature === 'OBSERVED' ? 'OBSERVÉ' : 'PRÉDICTION'}</h4>
                   <p>{sanitizePrintReportText(alert.message)}</p>
@@ -313,27 +344,33 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
           {id === 'findings-recommendations' && <div className="report-findings-list">
             <p className="report-intro">Constats observés. Seuls les éléments identifiés comme utile à une revue sont proposés ci-dessous.</p>
             {report.findings.map((finding) => {
-              const hasRetainedReview = allowedPrintReviewFindingTypes.has(finding.findingType);
-              const recommendations = hasRetainedReview
-                ? report.canonicalRecommendations
-                    .filter((item) => item.findingId === finding.id)
-                    .map((item) => ({ ...item, action: sanitizePrintReportText(item.action) }))
-                    .filter((item) => item.action)
-                : [];
               const blockedRecommendations = (report.policyBlockedRecommendations ?? []).filter((item) => item.findingId === finding.id);
               return <article className="report-item" key={finding.id}>
                 <h3>{finding.title || 'Constat analytique'}</h3>
                 <p>{sanitizePrintReportText(finding.statement)}</p>
                 <p>{sanitizePrintReportText(getFindingEvidence(finding, report))}</p>
                 {finding.interpretation && <p>{sanitizePrintReportText(finding.interpretation)}</p>}
-                {recommendations.map((recommendation) => <div key={recommendation.id} className="report-recommendation">
-                  <p><strong>Éléments à examiner :</strong> {recommendation.action}</p>
-                </div>)}
                 {blockedRecommendations.map((blocked) => <p key={blocked.id} className="report-recommendation">
                   Le constat descriptif reste disponible.
                 </p>)}
               </article>;
             })}
+            <div className="report-recommendations-list">
+              <h3>Recommandations de revue</h3>
+              {report.canonicalRecommendations
+                .filter((item) => {
+                  const finding = report.findings.find((candidate) => candidate.id === item.findingId);
+                  return finding && allowedPrintReviewFindingTypes.has(finding.findingType);
+                })
+                .map((item) => {
+                  const action = sanitizePrintReportText(item.action);
+                  if (!action) return null;
+                  return <article className="report-item" key={item.id}>
+                    <p><strong>Éléments à examiner :</strong> {action}</p>
+                    {item.evidence && <p><strong>Mesures à l’appui :</strong> {item.evidence}</p>}
+                  </article>;
+                })}
+            </div>
           </div>}
           {id === 'action-plan' && <>
             {(() => {
@@ -346,7 +383,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
                 return <article className="report-review-card" key={item.id}>
                   <p className="report-review-number">Étape {index + 1}</p>
                   <dl>
-                    <div><dt>Étape de revue</dt><dd>{sanitizePrintReportText(item.recommendedAction)}</dd></div>
+                    {!item.recommendationId && <div><dt>Étape de revue</dt><dd>{sanitizePrintReportText(item.recommendedAction)}</dd></div>}
                     <div><dt>Objectif d’analyse</dt><dd>{sanitizePrintReportText(item.objective)}</dd></div>
                   </dl>
                 </article>;
@@ -359,7 +396,6 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
           <PrintTable report={report} id={id} />
         </section>;
       })}
-      <div className="report-page-number" aria-hidden="true" />
     </div>
   </article>;
 }

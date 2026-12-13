@@ -389,7 +389,7 @@ public sealed class ReportNarrativeContextService
                 Numerator = kpi.Numerator,
                 PopulationCount = kpi.PopulationCount,
                 Unit = kpi.Unit,
-                Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+                Period = FormatPeriodRange(report.Metadata),
                 DataNature = GetKpiDataNature(kpi.Key),
                 PreviousValue = kpi.PreviousValue,
                 Status = kpi.Key == "AverageRealCustomerSatisfaction"
@@ -434,7 +434,7 @@ public sealed class ReportNarrativeContextService
             Label = "Moyenne des notes historiques enregistrées",
             Value = report.Satisfaction.Real.Average,
             Unit = "note",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "DERIVED",
             Status = GetRealSatisfactionStatus(report.Satisfaction.Real),
             Source = "Satisfaction.Real.Average"
@@ -450,7 +450,7 @@ public sealed class ReportNarrativeContextService
             Label = "Tickets clôturés éligibles à l'analyse de satisfaction",
             Value = report.Satisfaction.Real.Population,
             Unit = "tickets",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "OBSERVED",
             Status = report.Satisfaction.Real.Population == 0 ? "NOT_AVAILABLE" : "AVAILABLE",
             Source = "Satisfaction.Real.Population",
@@ -463,7 +463,7 @@ public sealed class ReportNarrativeContextService
             Label = "Tickets clôturés avec une durée de résolution positive valide",
             Value = report.Resolution.ValidDurationCount,
             Unit = "tickets",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "OBSERVED",
             Status = GetResolutionStatus(report.Resolution),
             Source = "Resolution.ValidDurationCount",
@@ -476,7 +476,7 @@ public sealed class ReportNarrativeContextService
             Label = "Conformité SLA historique",
             Value = report.Sla.ComplianceRate,
             Unit = "%",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "DERIVED",
             Status = GetHistoricalSlaStatus(report),
             Source = "Sla.ComplianceRate",
@@ -489,7 +489,7 @@ public sealed class ReportNarrativeContextService
             Label = "Population SLA historique éligible",
             Value = report.Sla.TotalEligibleTickets,
             Unit = "tickets",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "OBSERVED",
             Status = report.Sla.TotalEligibleTickets == 0 ? "NOT_AVAILABLE" : "AVAILABLE",
             Source = "Sla.TotalEligibleTickets",
@@ -502,7 +502,7 @@ public sealed class ReportNarrativeContextService
             Label = "Tickets conformes SLA historique",
             Value = report.Sla.CompliantCount,
             Unit = "tickets",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "OBSERVED",
             Status = report.Sla.TotalEligibleTickets == 0 ? "NOT_AVAILABLE" : "AVAILABLE",
             Source = "Sla.CompliantCount",
@@ -515,7 +515,7 @@ public sealed class ReportNarrativeContextService
             Label = "Dépassements SLA historiques",
             Value = report.Sla.BreachedCount,
             Unit = "tickets",
-            Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            Period = FormatPeriodRange(report.Metadata),
             DataNature = "OBSERVED",
             Status = report.Sla.TotalEligibleTickets == 0 ? "NOT_AVAILABLE" : "AVAILABLE",
             Source = "Sla.BreachedCount",
@@ -602,7 +602,7 @@ public sealed class ReportNarrativeContextService
                 Unit = "tickets",
                 DataNature = "OBSERVED",
                 Population = "FILTERED_CREATION_COHORT_EVENT_FLOWS",
-                Period = $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+                Period = FormatPeriodRange(report.Metadata),
                 SourceId = "report.chart.activity-trends",
                 EvidenceIds = new List<string> { "evidence.chart.activity-trends" }
             };
@@ -610,7 +610,7 @@ public sealed class ReportNarrativeContextService
                 report.Metadata,
                 report.Trends.Periods.Select(item => item.Period)));
             trend.KeyFindings.Add(
-                $"Créations par DateCreation et clôtures par DateFermeture pour la cohorte de création filtrée, période [{report.Metadata.From:O}, {report.Metadata.To:O}); un écart entre ces flux n'est pas une mesure de stock ou de backlog.");
+                $"Créations par DateCreation et clôtures par DateFermeture pour la cohorte de création filtrée, période {FormatPeriodInterval(report.Metadata)}; un écart entre ces flux n'est pas une mesure de stock ou de backlog.");
             foreach (var period in report.Trends.Periods)
             {
                 trend.DataPoints.Add(new ReportNarrativeDataPointDto
@@ -638,7 +638,7 @@ public sealed class ReportNarrativeContextService
                     .ToList()
                 : new List<(string Label, double Value)>(),
             "OBSERVED", report.Scopes.AnalyticsScope,
-            $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            FormatPeriodRange(report.Metadata),
             categoryFindings);
         if (manifest.ChartIds.Contains("sla-risk-distribution"))
             context.Charts.Add(new ReportNarrativeChartDto
@@ -684,7 +684,7 @@ public sealed class ReportNarrativeContextService
                 .Where(item => item.Value.HasValue)
                 .Select(item => (item.Label, item.Value!.Value))
                 .ToList(),
-            "DERIVED", "VALID_RESOLUTION_POPULATION", $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            "DERIVED", "VALID_RESOLUTION_POPULATION", FormatPeriodRange(report.Metadata),
             GetPartialMonthFindings(report.Metadata, report.Performance.ResolutionTrends.Select(item => item.Period))
                 .Concat(report.Performance.ResolutionTrends.Select(item =>
                     $"Pour {item.Period}, les séries moyenne et médiane reposent sur {item.TicketCount} tickets clôturés avec une durée positive valide."))
@@ -701,7 +701,7 @@ public sealed class ReportNarrativeContextService
                 report.Sla.HistoricalTrends.Select(item => item.Period))
             .Concat(new[]
             {
-                $"Cohorte des tickets créés dans [{report.Metadata.From:O}, {report.Metadata.To:O}); chaque période est le mois local de DateFermeture ({report.Metadata.TimeZone}). Le seuil est la valeur actuellement configurée sur le client."
+                $"Cohorte des tickets créés dans {FormatPeriodInterval(report.Metadata)}; chaque période est le mois local de DateFermeture ({report.Metadata.TimeZone}). Le seuil est la valeur actuellement configurée sur le client."
             })
             .Concat(report.Sla.HistoricalTrends.Select(item =>
                 $"Pour {item.Period}, N éligible={item.EligibleCount}, conformes={item.CompliantCount}, dépassements={item.BreachedCount}; conformité={FormatPercent(item.ComplianceRate)} avec ce même N. Les taux décrivent des cohortes/expositions variables et ne prouvent pas une amélioration opérationnelle."));
@@ -713,7 +713,7 @@ public sealed class ReportNarrativeContextService
                     item.BreachedCount,
                     item.ComplianceRate) is "AVAILABLE" or "PARTIAL")
                 .Select(item => (item.Period, item.ComplianceRate!.Value)).ToList(),
-            "DERIVED", "HISTORICAL_SLA_ELIGIBLE_POPULATION", $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            "DERIVED", "HISTORICAL_SLA_ELIGIBLE_POPULATION", FormatPeriodRange(report.Metadata),
             historicalSlaFindings.ToList(),
             GetHistoricalSlaChartStatus(report));
         AddNumericChart(context, manifest, "sla-risk-probability-buckets", "Buckets de probabilité SLA",
@@ -758,7 +758,7 @@ public sealed class ReportNarrativeContextService
             "Présenter uniquement les notes 1 à 5 enregistrées dans Ticket.Note; les répondants ne représentent pas nécessairement tous les tickets clôturés.", "RecordedHistoricalRating", "tickets", report.Satisfaction.Real.Distribution
                 .Select(item => (item.Note.ToString(CultureInfo.InvariantCulture), (double)item.Count)).ToList(),
             "OBSERVED", "RECORDED_CLOSED_TICKET_NOTES",
-            $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            FormatPeriodRange(report.Metadata),
             BuildRealSatisfactionFindings(report.Satisfaction.Real),
             GetRealSatisfactionStatus(report.Satisfaction.Real));
         AddNumericChart(context, manifest, "satisfaction-current-distribution", "Distribution de satisfaction prédite",
@@ -825,7 +825,7 @@ public sealed class ReportNarrativeContextService
                 })
                 .ToList(),
             "OBSERVED", "WORKLOAD_ACTIVE_AND_CLOSED_COHORT_SEPARATE",
-            $"{report.Metadata.From:O}/{report.Metadata.To:O}",
+            FormatPeriodRange(report.Metadata),
             workloadFindings);
     }
 
@@ -839,7 +839,7 @@ public sealed class ReportNarrativeContextService
         var population = report.Kpis.TotalTickets;
         var findings = new List<string>
         {
-            $"Période de création filtrée : [{report.Metadata.From:O}, {report.Metadata.To:O}); population totale N={population}; somme des comptes de catégorie={totalCount}."
+            $"Période de création filtrée : {FormatPeriodInterval(report.Metadata)}; population totale N={population}; somme des comptes de catégorie={totalCount}."
         };
         if (totalCount != population)
         {
@@ -1056,8 +1056,12 @@ public sealed class ReportNarrativeContextService
         ReportMetadataDto metadata,
         IEnumerable<string> periods)
     {
-        var from = ReportPeriodHelper.ConvertToLocalTime(metadata.From, metadata.TimeZone);
-        var to = ReportPeriodHelper.ConvertToLocalTime(metadata.To, metadata.TimeZone);
+        var from = metadata.From.HasValue
+            ? ReportPeriodHelper.ConvertToLocalTime(metadata.From.Value, metadata.TimeZone)
+            : (DateTime?)null;
+        var to = metadata.To.HasValue
+            ? ReportPeriodHelper.ConvertToLocalTime(metadata.To.Value, metadata.TimeZone)
+            : (DateTime?)null;
         var reference = ReportPeriodHelper.ConvertToLocalTime(metadata.ReferenceTime, metadata.TimeZone);
 
         return periods
@@ -1074,11 +1078,22 @@ public sealed class ReportNarrativeContextService
             .Where(item =>
             {
                 var end = item.Start.AddMonths(1);
-                return from > item.Start || to < end || reference < end;
+                return (from.HasValue && from.Value > item.Start) ||
+                    (to.HasValue && to.Value < end) ||
+                    reference < end;
             })
             .Select(item => $"La période du mois {item.Period} est partiellement observée; ses valeurs ne sont pas directement comparables à celles des mois complets.")
             .ToList();
     }
+
+    private static string FormatPeriodRange(ReportMetadataDto metadata) =>
+        $"{FormatPeriodBoundary(metadata.From)}/{FormatPeriodBoundary(metadata.To)}";
+
+    private static string FormatPeriodInterval(ReportMetadataDto metadata) =>
+        $"[{FormatPeriodBoundary(metadata.From)}, {FormatPeriodBoundary(metadata.To)})";
+
+    private static string FormatPeriodBoundary(DateTime? boundary) =>
+        boundary?.ToString("O", CultureInfo.InvariantCulture) ?? "unbounded";
 
     private static string NormalizeStatus(string status) =>
         status switch

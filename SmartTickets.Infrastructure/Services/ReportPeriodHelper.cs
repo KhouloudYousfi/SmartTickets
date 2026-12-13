@@ -3,13 +3,49 @@ using System.Globalization;
 namespace SmartTickets.Infrastructure.Services;
 
 public sealed record ResolvedReportPeriod(
-    DateTime From,
-    DateTime To,
+    DateTime? From,
+    DateTime? To,
     string TimeZone);
 
 public static class ReportPeriodHelper
 {
     public const string DefaultTimeZone = "Africa/Tunis";
+
+    public static DateTime ResolveTunisMonthStartUtc(DateTime referenceTimeUtc)
+    {
+        var zone = GetTunisTimeZone();
+        var referenceUtc = DateTime.SpecifyKind(referenceTimeUtc, DateTimeKind.Utc);
+        var local = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, zone);
+        var monthStartLocal = new DateTime(
+            local.Year,
+            local.Month,
+            1,
+            0, 0, 0,
+            DateTimeKind.Unspecified);
+        return DateTime.SpecifyKind(
+            TimeZoneInfo.ConvertTimeToUtc(monthStartLocal, zone),
+            DateTimeKind.Utc);
+    }
+
+    public static DateTime AddTunisMonthsUtc(DateTime monthStartUtc, int months)
+    {
+        var monthStart = ResolveTunisMonthStartUtc(monthStartUtc);
+        var zone = GetTunisTimeZone();
+        var local = TimeZoneInfo.ConvertTimeFromUtc(monthStart, zone);
+        var shiftedLocal = local.AddMonths(months);
+        return DateTime.SpecifyKind(
+            TimeZoneInfo.ConvertTimeToUtc(shiftedLocal, zone),
+            DateTimeKind.Utc);
+    }
+
+    public static DateOnly ResolveTunisMonth(DateTime utcValue)
+    {
+        var zone = GetTunisTimeZone();
+        var local = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(utcValue, DateTimeKind.Utc),
+            zone);
+        return new DateOnly(local.Year, local.Month, 1);
+    }
 
     public static ResolvedReportPeriod Resolve(
         DateTime? requestedFrom,
@@ -18,7 +54,7 @@ public static class ReportPeriodHelper
         DateTime referenceTimeUtc)
     {
         var timeZoneName = string.IsNullOrWhiteSpace(requestedTimeZone)
-            ? (!requestedFrom.HasValue && !requestedTo.HasValue ? DefaultTimeZone : "UTC")
+            ? DefaultTimeZone
             : requestedTimeZone.Trim();
 
         if (!string.Equals(timeZoneName, DefaultTimeZone, StringComparison.OrdinalIgnoreCase) &&
@@ -33,10 +69,9 @@ public static class ReportPeriodHelper
             timeZoneName = DefaultTimeZone;
 
         var zone = GetTimeZone(timeZoneName);
-        var referenceUtc = DateTime.SpecifyKind(referenceTimeUtc, DateTimeKind.Utc);
-
         if (!requestedFrom.HasValue && !requestedTo.HasValue)
         {
+            var referenceUtc = DateTime.SpecifyKind(referenceTimeUtc, DateTimeKind.Utc);
             var referenceLocal = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, zone);
             var endLocal = new DateTime(referenceLocal.Year, referenceLocal.Month, 1, 0, 0, 0, DateTimeKind.Unspecified);
             var startLocal = endLocal.AddMonths(-3);
@@ -56,10 +91,7 @@ public static class ReportPeriodHelper
         if (from.HasValue && to.HasValue && from.Value >= to.Value)
             throw new ArgumentException("'from' must be less than 'to'.");
 
-        return new ResolvedReportPeriod(
-            from ?? referenceUtc,
-            to ?? referenceUtc,
-            timeZoneName);
+        return new ResolvedReportPeriod(from, to, timeZoneName);
     }
 
     public static (DateTime From, DateTime To) ResolvePreviousThreeMonths(

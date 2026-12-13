@@ -1,10 +1,15 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Moq;
 using System.Text.Json;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
 using SmartTickets.Core.DTOs.Report;
+using SmartTickets.Core.Interfaces;
+using SmartTickets.Api.Controllers;
 using SmartTickets.Infrastructure.Data;
 using SmartTickets.Infrastructure.Services;
 using SmartTickets.ML.DTOs;
@@ -264,7 +269,7 @@ public sealed class ReportIntelligenceTests
             RaisonSociale = "Test company",
             MaxHeuresTraitementTicket = 24m
         });
-        db.Tickets.Add(Ticket(1, asOf.AddHours(-24)));
+        db.Tickets.Add(Ticket(1, asOf.AddHours(-24).AddTicks(-1)));
         await db.SaveChangesAsync();
 
         var sla = new Mock<ISlaPredictionService>();
@@ -345,25 +350,30 @@ public sealed class ReportIntelligenceTests
         Assert.Null(snapshot.SlaPredictedBreach);
     }
 
-    [Fact]
-    public async Task PredictiveAggregation_SeparatesOutOfDomainTicketsFromFailures()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(24)]
+    [InlineData(80)]
+    public async Task PredictiveAggregation_AttemptsEveryPositiveSlaDuration(decimal slaHours)
     {
         await using var db = CreateContext();
         var asOf = new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc);
         db.Companies.Add(new Companies
         {
             Id = 1,
-            RaisonSociale = "Long SLA company",
-            MaxHeuresTraitementTicket = SlaPredictionDomain.MaximumSlaHours + 1m
+            RaisonSociale = "Configured SLA company",
+            MaxHeuresTraitementTicket = slaHours
         });
-        db.Tickets.Add(Ticket(1, asOf));
+        db.Tickets.Add(Ticket(1, asOf.AddHours(-1)));
         await db.SaveChangesAsync();
 
         var sla = new Mock<ISlaPredictionService>();
         sla.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), asOf))
             .ReturnsAsync(new SlaPredictionResponse
             {
-                StatutPrediction = SlaPredictionStatuses.OutOfDomain
+                StatutPrediction = SlaPredictionStatuses.FutureBreachRisk,
+                ProbabiliteDepassement = 0.25f,
+                NiveauRisque = NiveauRisque.Faible
             });
         var satisfaction = new Mock<ISatisfactionPredictionService>();
         satisfaction.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), asOf))
@@ -377,13 +387,13 @@ public sealed class ReportIntelligenceTests
 
         var snapshot = Assert.Single(result.Snapshots);
         Assert.Equal(1, result.PopulationTotal);
-        Assert.Equal(0, result.SlaPopulationEligible);
-        Assert.Equal(1, result.SlaPredictionsOutOfDomain);
-        Assert.Equal(0, result.SlaPredictionsSucceeded);
+        Assert.Equal(1, result.SlaPopulationEligible);
+        Assert.Equal(0, result.SlaPredictionsOutOfDomain);
+        Assert.Equal(1, result.SlaPredictionsSucceeded);
         Assert.Equal(0, result.SlaPredictionsFailed);
-        Assert.Null(snapshot.SlaProbability);
-        Assert.Null(snapshot.SlaRiskLevel);
-        Assert.Null(snapshot.SlaPredictedBreach);
+        Assert.Equal(0.25f, snapshot.SlaProbability);
+        Assert.Equal(nameof(NiveauRisque.Faible), snapshot.SlaRiskLevel);
+        sla.Verify(service => service.PredictAtAsync(It.IsAny<Ticket>(), asOf), Times.Once);
     }
 
     [Fact]
@@ -572,18 +582,23 @@ public sealed class ReportIntelligenceTests
             RaisonSociale = "Test company",
             MaxHeuresTraitementTicket = 24m
         });
-        db.Tickets.Add(Ticket(1, DateTime.UtcNow, TicketPriority.High, TicketCategory.HelpDeskSupport, 7));
+        db.Tickets.AddRange(
+            Ticket(1, DateTime.UtcNow, TicketPriority.High, TicketCategory.HelpDeskSupport, 7),
+            Ticket(2, DateTime.UtcNow, TicketPriority.High, TicketCategory.HelpDeskSupport, 7));
         await db.SaveChangesAsync();
 
         var ranking = new Mock<ITopsisRankingService>();
         ranking.Setup(service => service.RankWithSummaryAsync(
                 It.IsAny<IReadOnlyCollection<Ticket>>(),
+                It.IsAny<IReadOnlyCollection<PredictiveTicketSnapshot>>(),
                 0,
-                It.IsAny<DateTime>()))
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RankingSummaryResponse
             {
-                TotalPopulation = 1,
+                TotalPopulation = 2,
                 EligibleForRanking = 1,
+                ExcludedCount = 1,
                 Rankings = new[]
                 {
                     new RankingResponse
@@ -617,14 +632,103 @@ public sealed class ReportIntelligenceTests
             });
 
         ranking.Verify(service => service.RankWithSummaryAsync(
-            It.Is<IReadOnlyCollection<Ticket>>(tickets => tickets.Count == 1 && tickets.Single().Id == 1),
+            It.Is<IReadOnlyCollection<Ticket>>(tickets => tickets.Count == 2 && tickets.Any(ticket => ticket.Id == 1) && tickets.Any(ticket => ticket.Id == 2)),
+            It.Is<IReadOnlyCollection<PredictiveTicketSnapshot>>(snapshots => snapshots.Count == 0),
             0,
-            It.IsAny<DateTime>()), Times.Once);
-        Assert.Equal(1, response.Topsis.TotalPopulation);
+            It.IsAny<DateTime>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(2, response.Topsis.TotalPopulation);
         var rankedTicket = Assert.Single(response.Topsis.Rankings);
         Assert.Equal(1, rankedTicket.Rank);
+        Assert.Null(response.Topsis.Exclusions.EstimatedDurationUnavailable);
+        var unrankedTicket = Assert.Single(response.Topsis.UnrankedTickets);
+        Assert.Equal(2, unrankedTicket.TicketId);
+        Assert.Equal("Aucun motif détaillé n’est fourni par le moteur de classement.", unrankedTicket.Reason);
         Assert.Equal(new[] { "Priority", "Category", "AgentId" }, response.Topsis.AppliedFilters);
         Assert.Equal(new[] { "From", "To", "Status" }, response.Topsis.IgnoredFilters);
+    }
+
+    [Fact]
+    public async Task Report_TopsisReusesThePredictivePopulationWhenTicketsChangeDuringGeneration()
+    {
+        await using var db = CreateContext();
+        var referenceTime = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+        db.Companies.Add(new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Test company",
+            MaxHeuresTraitementTicket = 24m
+        });
+        db.Tickets.Add(Ticket(1, referenceTime));
+        await db.SaveChangesAsync();
+
+        var sla = new Mock<ISlaPredictionService>();
+        sla.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
+            .Returns(async (Ticket ticket, DateTime _) =>
+            {
+                var storedTicket = await db.Tickets.SingleAsync(item => item.Id == ticket.Id);
+                storedTicket.Statut = TicketStatus.Clos;
+                await db.SaveChangesAsync();
+                return new SlaPredictionResponse
+                {
+                    ProbabiliteDepassement = 0.25f,
+                    NiveauRisque = NiveauRisque.Modere,
+                    SlaDepassePredite = false,
+                    StatutPrediction = SlaPredictionStatuses.FutureBreachRisk
+                };
+            });
+        var satisfaction = new Mock<ISatisfactionPredictionService>();
+        satisfaction.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
+            .ReturnsAsync(new SatisfactionPredictionResponse
+            {
+                NotePredite = 4f,
+                Niveau = NiveauSatisfaction.Satisfait
+            });
+
+        var ranking = new Mock<ITopsisRankingService>();
+        int[]? rankedTicketIds = null;
+        ranking.Setup(service => service.RankWithSummaryAsync(
+                It.IsAny<IReadOnlyCollection<Ticket>>(),
+                It.IsAny<IReadOnlyCollection<PredictiveTicketSnapshot>>(),
+                0,
+                referenceTime,
+                It.IsAny<CancellationToken>()))
+            .Returns((
+                IReadOnlyCollection<Ticket> tickets,
+                IReadOnlyCollection<PredictiveTicketSnapshot> _,
+                int _,
+                DateTime _,
+                CancellationToken _) =>
+            {
+                rankedTicketIds = tickets.Select(ticket => ticket.Id).ToArray();
+                return Task.FromResult(new RankingSummaryResponse { TotalPopulation = tickets.Count });
+            });
+
+        var service = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            new ReportPredictiveAggregationService(
+                db,
+                sla.Object,
+                satisfaction.Object,
+                Mock.Of<IModelProvider>()),
+            null,
+            null,
+            null,
+            db: db,
+            topsisRankingService: ranking.Object,
+            timeProvider: new ManualTimeProvider(new DateTimeOffset(referenceTime)));
+
+        var report = await service.GetReportAsync(new ReportRequestDto
+        {
+            From = new DateTime(2026, 1, 1),
+            TimeZone = "UTC"
+        });
+
+        Assert.Equal(new[] { 1 }, rankedTicketIds);
+        Assert.Equal(1, report.PredictiveSla.PopulationTotal);
+        Assert.Equal(1, report.Topsis.TotalPopulation);
+        Assert.Equal(1, report.Kpis.ActiveTickets);
     }
 
     [Fact]
@@ -1165,7 +1269,7 @@ public sealed class ReportIntelligenceTests
         Assert.Equal("deterministic-contract-v1", narrative.GeneratorVersion);
         Assert.Contains(
             narrative.Blocks,
-            block => block.RenderedText.Contains("non renseignée", StringComparison.Ordinal));
+            block => block.Status is "NOT_AVAILABLE" or "INSUFFICIENT_DATA");
     }
 
     [Fact]
@@ -1892,6 +1996,11 @@ public sealed class ReportIntelligenceTests
                     SlaDepassePredite = false,
                     StatutPrediction = SlaPredictionStatuses.FutureBreachRisk
                 }
+                : ticket.Id == 5
+                    ? new SlaPredictionResponse
+                    {
+                        StatutPrediction = SlaPredictionStatuses.OutOfDomain
+                    }
                 : throw new MlPredictionException("Prediction unavailable."));
         var satisfaction = new Mock<ISatisfactionPredictionService>();
         satisfaction.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
@@ -1907,31 +2016,31 @@ public sealed class ReportIntelligenceTests
             .GetReportAsync(new ReportRequestDto());
 
         Assert.Equal(10, response.PredictiveSla.PopulationTotal);
-        Assert.Equal(5, response.PredictiveSla.PopulationEligible);
+        Assert.Equal(6, response.PredictiveSla.PopulationEligible);
         Assert.Equal(2, response.PredictiveSla.PredictionsSucceeded);
         Assert.Equal(3, response.PredictiveSla.PredictionsFailed);
-        Assert.Equal(40d, response.PredictiveSla.Coverage);
+        Assert.Equal(1, response.PredictiveSla.OutOfDomainCount);
+        Assert.Equal(33.333333333333336d, response.PredictiveSla.Coverage!.Value, precision: 6);
         Assert.Equal(1, response.PredictiveSla.MissingThresholdCount);
         Assert.Equal(1, response.PredictiveSla.ZeroThresholdCount);
         Assert.Equal(1, response.PredictiveSla.NegativeThresholdCount);
         Assert.Equal(1, response.PredictiveSla.AlreadyOverdueCount);
-        Assert.Equal(1, response.PredictiveSla.OutOfDomainCount);
-        sla.Verify(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()), Times.Exactly(5));
+        sla.Verify(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()), Times.Exactly(6));
 
         var context = new ReportNarrativeContextService().Build(response);
         var risk = Assert.Single(context.Charts, item => item.ChartId == "sla-risk-distribution");
         Assert.Contains(
             risk.KeyFindings,
-            item => item.Contains("éligibles=5, succès=2, échecs=3, couverture=40 %", StringComparison.Ordinal));
+            item => item.Contains("éligibles=6, succès=2, échecs=3, couverture=33,3 %", StringComparison.Ordinal));
         Assert.Contains(
             risk.KeyFindings,
-            item => item == "Exclusions SLA : population totale=10, tickets éligibles=5, exclus avant prédiction=5.");
+            item => item == "Exclusions SLA : population totale=10, tickets éligibles=6, exclus avant prédiction=4.");
         Assert.Contains(
             risk.KeyFindings,
             item => item.Contains(
                 "seuil SLA absent=1, seuil SLA nul=1, seuil SLA négatif=1, échéance déjà dépassée à la référence=1, seuil hors domaine pris en charge=1",
                 StringComparison.Ordinal));
-        Assert.DoesNotContain(risk.KeyFindings, item => item.Contains("échecs=5", StringComparison.Ordinal));
+        Assert.DoesNotContain(risk.KeyFindings, item => item.Contains("échecs=4", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2216,6 +2325,122 @@ public sealed class ReportIntelligenceTests
 
         Assert.Contains("\"narrativeContext\"", reportJson, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"status\":\"NOT_AVAILABLE\"", narrativeJson, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RiskTicketPages_ReuseTheReportRunSnapshotAfterTicketChanges()
+    {
+        await using var db = CreateContext();
+        using var reportRunCache = new MemoryCache(new MemoryCacheOptions());
+        var timeProvider = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var created = DateTime.UtcNow.AddHours(-2);
+        db.Companies.Add(new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Test company",
+            MaxHeuresTraitementTicket = 24m
+        });
+        db.Tickets.AddRange(Ticket(1, created), Ticket(2, created), Ticket(3, created));
+        await db.SaveChangesAsync();
+
+        var sla = new Mock<ISlaPredictionService>();
+        sla.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
+            .ReturnsAsync((Ticket ticket, DateTime _) => new SlaPredictionResponse
+            {
+                ProbabiliteDepassement = ticket.Id == 4 ? 0.99f : 1f - ticket.Id / 10f,
+                NiveauRisque = NiveauRisque.Eleve,
+                SlaDepassePredite = true,
+                StatutPrediction = SlaPredictionStatuses.FutureBreachRisk
+            });
+        var satisfaction = new Mock<ISatisfactionPredictionService>();
+        satisfaction.Setup(service => service.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
+            .ReturnsAsync(new SatisfactionPredictionResponse
+            {
+                NotePredite = 4f,
+                Niveau = NiveauSatisfaction.Satisfait
+            });
+        var aggregation = new ReportPredictiveAggregationService(
+            db,
+            sla.Object,
+            satisfaction.Object,
+            Mock.Of<IModelProvider>());
+        var service = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            aggregation,
+            null,
+            null,
+            null,
+            reportRunCache: reportRunCache,
+            timeProvider: timeProvider);
+
+        var report = await service.GetReportAsync(new ReportRequestDto
+        {
+            RiskTicketPageSize = 1
+        });
+        var reportRunId = Assert.IsType<string>(report.PredictiveSla.ReportRunId);
+        Assert.Equal(1, report.PredictiveSla.RiskTickets.Single().TicketId);
+        Assert.Equal(3, sla.Invocations.Count);
+        Assert.Equal(3, satisfaction.Invocations.Count);
+
+        var overflowPageReport = await service.GetReportAsync(new ReportRequestDto
+        {
+            RiskTicketPage = int.MaxValue,
+            RiskTicketPageSize = 500
+        });
+        Assert.Equal(int.MaxValue, overflowPageReport.PredictiveSla.RiskTicketPage);
+        Assert.Empty(overflowPageReport.PredictiveSla.RiskTickets);
+        Assert.Equal(3, overflowPageReport.PredictiveSla.RiskTicketTotalCount);
+        Assert.Equal(6, sla.Invocations.Count);
+        Assert.Equal(6, satisfaction.Invocations.Count);
+
+        db.Tickets.Add(Ticket(4, created));
+        await db.SaveChangesAsync();
+
+        var secondPage = await service.GetSlaRiskTicketsAsync(new ReportRequestDto
+        {
+            ReportRunId = reportRunId,
+            RiskTicketPage = 2,
+            RiskTicketPageSize = 1
+        });
+
+        Assert.Equal(2, secondPage.RiskTickets.Single().TicketId);
+        Assert.Equal(3, secondPage.RiskTicketTotalCount);
+        Assert.Equal(report.PredictiveSla.PredictiveAsOf, secondPage.PredictiveAsOf);
+        Assert.Equal(reportRunId, secondPage.ReportRunId);
+        Assert.Equal(6, sla.Invocations.Count);
+        Assert.Equal(6, satisfaction.Invocations.Count);
+
+        var refreshedReport = await service.GetReportAsync(new ReportRequestDto
+        {
+            RiskTicketPageSize = 1
+        });
+        var refreshedRunId = Assert.IsType<string>(refreshedReport.PredictiveSla.ReportRunId);
+        Assert.NotEqual(reportRunId, refreshedRunId);
+        Assert.Equal(4, refreshedReport.PredictiveSla.RiskTicketTotalCount);
+        Assert.Equal(10, sla.Invocations.Count);
+        Assert.Equal(10, satisfaction.Invocations.Count);
+
+        var unknownRunId = Guid.NewGuid().ToString("N");
+        await Assert.ThrowsAsync<ReportRunUnavailableException>(() =>
+            service.GetSlaRiskTicketsAsync(new ReportRequestDto { ReportRunId = unknownRunId }));
+
+        timeProvider.Advance(TimeSpan.FromMinutes(30));
+        await Assert.ThrowsAsync<ReportRunUnavailableException>(() =>
+            service.GetSlaRiskTicketsAsync(new ReportRequestDto
+            {
+                ReportRunId = refreshedRunId,
+                RiskTicketPage = 2,
+                RiskTicketPageSize = 1
+            }));
+        var expiredRunResponse = await new ReportController(service).GetSlaRiskTickets(
+            new ReportRequestDto { ReportRunId = refreshedRunId },
+            CancellationToken.None);
+        Assert.Equal(
+            StatusCodes.Status410Gone,
+            Assert.IsType<ObjectResult>(expiredRunResponse.Result).StatusCode);
+        Assert.Equal(10, sla.Invocations.Count);
+        Assert.Equal(10, satisfaction.Invocations.Count);
     }
 
     private static AppDbContext CreateContext()

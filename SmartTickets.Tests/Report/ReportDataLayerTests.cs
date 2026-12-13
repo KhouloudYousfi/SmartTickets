@@ -35,6 +35,30 @@ public sealed class ReportDataLayerTests
     }
 
     [Fact]
+    public async Task Report_FromOnlyWithoutTimeZoneUsesTunisForMetadataAndInclusiveQueryBoundary()
+    {
+        await using var db = CreateContext();
+        db.Companies.Add(new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Client",
+            MaxHeuresTraitementTicket = 24m
+        });
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 22, 59, 59, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(2, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), TicketPriority.High));
+        await db.SaveChangesAsync();
+
+        var report = await new ReportService(new ReportDataQueryService(db)).GetReportAsync(
+            new ReportRequestDto { From = new DateTime(2026, 2, 1) });
+
+        Assert.Equal("Africa/Tunis", report.Metadata.TimeZone);
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), report.Metadata.From);
+        Assert.Null(report.Metadata.To);
+        Assert.Equal(1, report.Kpis.TotalTickets);
+    }
+
+    [Fact]
     public async Task Report_GroupsClosureTrendsByReportTimezone()
     {
         await using var db = CreateContext();
@@ -64,6 +88,9 @@ public sealed class ReportDataLayerTests
 
         Assert.Equal("2026-11", Assert.Single(report.Performance.ResolutionTrends).Period);
         Assert.Equal("2026-11", Assert.Single(report.Sla.HistoricalTrends).Period);
+        Assert.Equal(new DateTime(2026, 9, 30, 23, 0, 0, DateTimeKind.Utc), report.Metadata.From);
+        Assert.Equal(new DateTime(2026, 11, 30, 23, 0, 0, DateTimeKind.Utc), report.Metadata.To);
+        Assert.Equal(1, report.Kpis.TotalTickets);
     }
 
     [Fact]
@@ -113,7 +140,17 @@ public sealed class ReportDataLayerTests
             Ticket(3, TicketStatus.Ouvert, new DateTime(2026, 5, 1), TicketPriority.High));
         await db.SaveChangesAsync();
 
-        var response = await new ReportService(new ReportDataQueryService(db)).GetReportAsync(
+        var fixedTimeProvider = new ManualTimeProvider(
+            new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        var reportService = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: fixedTimeProvider);
+        var response = await reportService.GetReportAsync(
             new ReportRequestDto
             {
                 TimeZone = "Africa/Tunis"
@@ -124,6 +161,69 @@ public sealed class ReportDataLayerTests
         Assert.Equal("Africa/Tunis", response.Metadata.TimeZone);
         Assert.Equal(2d, FindKpi(response, "TotalTickets").Value);
         Assert.Equal(1d, FindKpi(response, "TotalTickets").PreviousValue);
+    }
+
+    [Fact]
+    public async Task Report_FromOnlyIncludesAllTicketsAfterTheTunisStartBoundary()
+    {
+        await using var db = CreateContext();
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 22, 59, 59, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(2, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(3, TicketStatus.Ouvert, new DateTime(2026, 2, 2, 12, 0, 0, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(4, TicketStatus.Ouvert, new DateTime(2026, 2, 3, 0, 1, 0, DateTimeKind.Utc), TicketPriority.High));
+        await db.SaveChangesAsync();
+
+        var reference = new DateTime(2026, 2, 3, 0, 0, 0, DateTimeKind.Utc);
+        var service = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: new ManualTimeProvider(new DateTimeOffset(reference)));
+        var report = await service.GetReportAsync(new ReportRequestDto
+        {
+            From = new DateTime(2026, 2, 1),
+            TimeZone = "Africa/Tunis"
+        });
+
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), report.Metadata.From);
+        Assert.Null(report.Metadata.To);
+        Assert.Equal(2, report.Kpis.TotalTickets);
+        Assert.Null(FindKpi(report, "TotalTickets").PreviousValue);
+    }
+
+    [Fact]
+    public async Task Report_ToOnlyIncludesAllHistoryThroughTheTunisEndBoundary()
+    {
+        await using var db = CreateContext();
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Ouvert, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(2, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 22, 59, 59, DateTimeKind.Utc), TicketPriority.High),
+            Ticket(3, TicketStatus.Ouvert, new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), TicketPriority.High));
+        await db.SaveChangesAsync();
+
+        var reference = new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc);
+        var service = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: new ManualTimeProvider(new DateTimeOffset(reference)));
+        var report = await service.GetReportAsync(new ReportRequestDto
+        {
+            To = new DateTime(2026, 1, 31),
+            TimeZone = "Africa/Tunis"
+        });
+
+        Assert.Null(report.Metadata.From);
+        Assert.Equal(new DateTime(2026, 1, 31, 23, 0, 0, DateTimeKind.Utc), report.Metadata.To);
+        Assert.Equal(2, report.Kpis.TotalTickets);
+        Assert.Null(FindKpi(report, "TotalTickets").PreviousValue);
     }
 
     [Fact]
@@ -162,7 +262,7 @@ public sealed class ReportDataLayerTests
         await db.SaveChangesAsync();
 
         var context = await new ReportDataQueryService(db).GetSnapshotAsync(
-            new ReportRequestDto { To = new DateTime(2026, 1, 31) },
+            new ReportRequestDto { To = new DateTime(2026, 1, 31), TimeZone = "UTC" },
             new DateTime(2026, 2, 1));
 
         Assert.Equal(3, context.TotalTickets);
@@ -182,7 +282,8 @@ public sealed class ReportDataLayerTests
             new ReportRequestDto
             {
                 From = new DateTime(2026, 1, 31),
-                To = new DateTime(2026, 1, 31)
+                To = new DateTime(2026, 1, 31),
+                TimeZone = "UTC"
             },
             new DateTime(2026, 2, 1));
 
@@ -286,6 +387,64 @@ public sealed class ReportDataLayerTests
         Assert.Equal(0, closureRateContext.Numerator);
         Assert.Equal(1, closureRateContext.PopulationCount);
         Assert.DoesNotContain("FutureScheduledTickets", System.Text.Json.JsonSerializer.Serialize(response));
+    }
+
+    [Fact]
+    public async Task Report_ExcludesClosuresAfterReferenceTimeFromHistoricalMetrics()
+    {
+        await using var db = CreateContext();
+        var reference = new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        db.Companies.Add(new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Client",
+            MaxHeuresTraitementTicket = 1m
+        });
+        var observedClosure = Ticket(
+            1,
+            TicketStatus.Clos,
+            new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+            TicketPriority.High,
+            60,
+            4);
+        var futureClosure = Ticket(
+            2,
+            TicketStatus.Clos,
+            new DateTime(2026, 1, 3, 0, 0, 0, DateTimeKind.Utc),
+            TicketPriority.High,
+            120,
+            2);
+        futureClosure.DateFermeture = new DateTime(2026, 1, 16, 0, 0, 0, DateTimeKind.Utc);
+        db.Tickets.AddRange(observedClosure, futureClosure);
+        await db.SaveChangesAsync();
+
+        var service = new ReportService(
+            new ReportDataQueryService(db),
+            new ReportKpiService(),
+            null,
+            null,
+            null,
+            null,
+            timeProvider: new ManualTimeProvider(new DateTimeOffset(reference)));
+        var response = await service.GetReportAsync(new ReportRequestDto
+        {
+            From = new DateTime(2026, 1, 1),
+            To = new DateTime(2026, 1, 31),
+            TimeZone = "UTC"
+        });
+
+        Assert.Equal(2, response.Kpis.TotalTickets);
+        Assert.Equal(1, response.Kpis.ClosedTickets);
+        Assert.Equal(50d, response.Kpis.ClosureRate);
+        Assert.Equal(1, response.Resolution.ClosedCount);
+        Assert.Equal(1, response.Resolution.ValidDurationCount);
+        Assert.Equal(60d, response.Resolution.AverageMinutes);
+        Assert.Equal(1, response.Satisfaction.Real.Population);
+        Assert.Equal(1, response.Satisfaction.Real.NoteCount);
+        Assert.Equal(1, response.Sla.TotalEligibleTickets);
+        Assert.Equal(1, Assert.Single(response.Activity.Trends).ClosedCount);
+        Assert.Equal(1, Assert.Single(response.Performance.ResolutionTrends).TicketCount);
+        Assert.Equal(1, Assert.Single(response.Sla.HistoricalTrends).EligibleCount);
     }
 
     [Fact]
@@ -686,6 +845,7 @@ public sealed class ReportDataLayerTests
             {
                 From = new DateTime(2026, 1, 1),
                 To = new DateTime(2026, 1, 31),
+                TimeZone = "UTC",
                 Priority = new[] { TicketPriority.High }
             });
 
@@ -970,7 +1130,7 @@ public sealed class ReportDataLayerTests
         DateTime from,
         DateTime to)
         => await new ReportService(new ReportDataQueryService(db)).GetReportAsync(
-            new ReportRequestDto { From = from, To = to });
+            new ReportRequestDto { From = from, To = to, TimeZone = "UTC" });
 
     private static ReportKpiDto FindKpi(ReportResponseDto response, string key)
         => Assert.Single(response.Kpis.Items, item => item.Key == key);
