@@ -599,6 +599,21 @@ public sealed class ReportIntelligenceTests
                 TotalPopulation = 2,
                 EligibleForRanking = 1,
                 ExcludedCount = 1,
+                ExclusionReasons = new RankingExclusionReasons
+                {
+                    EstimatedDurationUnavailable = 1
+                },
+                UnrankedTickets = new[]
+                {
+                    new UnrankedTicketResponse
+                    {
+                        TicketId = 2,
+                        TitreTicket = "Durée absente",
+                        NomClient = "Client",
+                        Priorite = "High",
+                        Reason = "Durée estimée indisponible"
+                    }
+                },
                 Rankings = new[]
                 {
                     new RankingResponse
@@ -640,10 +655,10 @@ public sealed class ReportIntelligenceTests
         Assert.Equal(2, response.Topsis.TotalPopulation);
         var rankedTicket = Assert.Single(response.Topsis.Rankings);
         Assert.Equal(1, rankedTicket.Rank);
-        Assert.Null(response.Topsis.Exclusions.EstimatedDurationUnavailable);
+        Assert.Equal(1, response.Topsis.Exclusions.EstimatedDurationUnavailable);
         var unrankedTicket = Assert.Single(response.Topsis.UnrankedTickets);
         Assert.Equal(2, unrankedTicket.TicketId);
-        Assert.Equal("Aucun motif détaillé n’est fourni par le moteur de classement.", unrankedTicket.Reason);
+        Assert.Equal("Durée estimée indisponible", unrankedTicket.Reason);
         Assert.Equal(new[] { "Priority", "Category", "AgentId" }, response.Topsis.AppliedFilters);
         Assert.Equal(new[] { "From", "To", "Status" }, response.Topsis.IgnoredFilters);
     }

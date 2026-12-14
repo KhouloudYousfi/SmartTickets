@@ -179,8 +179,8 @@ public sealed class PredictiveDashboardService
         var predictionPass = await CapturePredictionPassAsync(openTickets, asOfUtc, cancellationToken)
             .ConfigureAwait(false);
         var aggregates = _aggregationService.Aggregate(predictionPass);
-        var rankings = await _rankingService
-            .RankAsync(predictionPass.Tickets, predictionPass.Snapshots, topN: 10, asOfUtc)
+        var rankingSummary = await _rankingService
+            .RankWithSummaryAsync(predictionPass.Tickets, predictionPass.Snapshots, topN: 10, asOfUtc, cancellationToken)
             .ConfigureAwait(false);
 
         return new DashboardPredictifDTO
@@ -204,7 +204,8 @@ public sealed class PredictiveDashboardService
             SatisfactionMoyennePredite = aggregates.Kpis.AveragePredictedSatisfaction is { } average
                 ? (float)average
                 : null,
-            TopPrioritaires = rankings?.ToList() ?? new List<RankingResponse>(),
+            TopPrioritaires = rankingSummary.Rankings.ToList(),
+            TopPrioritairesNonClasses = rankingSummary.UnrankedTickets.ToList(),
             ModelMetrics = BuildModelMetrics(),
             TicketsAnalysesPourSla = predictionPass.SlaPredictionsSucceeded,
             CouvertureSla = aggregates.Population.SlaCoverage / 100d,
@@ -472,6 +473,15 @@ public sealed class PredictiveDashboardService
                 SatisfactionPredictionAvailable = satisfactionAvailable,
                 PredictedSatisfaction = satisfactionPrediction?.NotePredite,
                 PredictedSatisfactionLevel = satisfactionPrediction?.Niveau,
+                PredictionAsOfUtc = asOfUtc,
+                SlaModelGenerationId = slaPrediction?.ModelGenerationId,
+                SlaModelVersion = slaPrediction?.ModelVersion,
+                SlaModelArtifactHash = slaPrediction?.ModelArtifactHash,
+                SlaModelMetadataHash = slaPrediction?.ModelMetadataHash,
+                SatisfactionModelGenerationId = satisfactionPrediction?.ModelGenerationId,
+                SatisfactionModelVersion = satisfactionPrediction?.ModelVersion,
+                SatisfactionModelArtifactHash = satisfactionPrediction?.ModelArtifactHash,
+                SatisfactionModelMetadataHash = satisfactionPrediction?.ModelMetadataHash,
                 TopsisEligible = slaAvailable && satisfactionAvailable,
                 PredictionCompleteness = slaAvailable && satisfactionAvailable
                     ? PredictionCompleteness.Complete

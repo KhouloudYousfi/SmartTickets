@@ -219,7 +219,7 @@ export interface ReportTopsis {
     satisfactionUnavailable: number;
     invalidSlaProbability: number;
     invalidSatisfactionScore: number;
-    estimatedDurationUnavailable: number | null;
+    estimatedDurationUnavailable: number;
   };
   predictiveAsOf: string | null;
   rankings: ReportTopsisItem[];

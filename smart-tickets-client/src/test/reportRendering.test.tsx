@@ -13,6 +13,7 @@ import {
 import { ReportPrintView } from '../pages/analytics/ReportPrintView';
 import { buildMethodologyContent, buildReportChartNarratives, formatReportPeriod } from '../pages/analytics/narrativePresentation';
 import { ReportResponse } from '../types/report';
+import { ThemeContext } from '../contexts/ThemeContext';
 
 const finding = {
   id: 'finding-1',
@@ -291,6 +292,92 @@ describe('canonical report rendering', () => {
     expect(chart).toHaveTextContent('%');
   });
 
+  it('prints section KPIs alongside charts without duplicating dedicated metric grids', () => {
+    const report = createReport();
+    report.workload.agents = [
+      { agentId: 1, label: 'Amina', activeTickets: 3, closedTickets: 2, loadShare: null },
+      { agentId: 2, label: 'Sami', activeTickets: 4, closedTickets: 5, loadShare: null },
+    ];
+    report.topsis.eligibleForRanking = 2;
+    report.topsis.rankings = [1, 2].map((ticketId, index) => ({
+      ticketId,
+      title: `Ticket ${ticketId}`,
+      client: 'Client',
+      category: 'Support',
+      priority: 'High',
+      rank: index + 1,
+      proximityCoefficient: 0.8 - index * 0.1,
+      slaRisk: 0.5,
+      predictedSatisfaction: 3,
+      estimatedDurationMinutes: 30,
+      slaPredictionAvailable: true,
+      satisfactionPredictionAvailable: true,
+    }));
+
+    const chart = (chartId: string, dataNature: 'OBSERVED' | 'PREDICTED', dataPoints: { label: string; value: number; period?: string }[]) => ({
+      chartId,
+      title: chartId,
+      purpose: 'Comparaison de données du rapport.',
+      metric: 'TicketCount',
+      unit: 'tickets',
+      dataNature,
+      population: 'REPORT_SNAPSHOT',
+      status: 'AVAILABLE',
+      dataPoints,
+      keyFindings: [],
+    });
+
+    report.narrativeContext.charts = [
+      chart('activity-trends', 'OBSERVED', [
+        { label: '2026-01: created', value: 10, period: '2026-01' },
+        { label: '2026-01: closed', value: 8, period: '2026-01' },
+      ]),
+      chart('resolution-trends', 'OBSERVED', [
+        { label: '2026-01: average', value: 30, period: '2026-01' },
+        { label: '2026-01: median', value: 25, period: '2026-01' },
+      ]),
+      chart('historical-sla-trends', 'OBSERVED', [
+        { label: '2026-01', value: 75, period: '2026-01' },
+      ]),
+      chart('sla-risk-distribution', 'PREDICTED', [
+        { label: 'Élevé', value: 1 },
+      ]),
+      chart('workload-by-agent', 'OBSERVED', [
+        { label: 'Amina: active', value: 3 },
+        { label: 'Sami: active', value: 4 },
+      ]),
+      chart('satisfaction-current-distribution', 'PREDICTED', [
+        { label: 'Satisfait', value: 2 },
+      ]),
+    ];
+
+    const { container } = renderPrintView(report);
+
+    const sectionsWithChartKpis = [
+      ['activity', 'activity-trends', '10 tickets créés dans la période'],
+      ['resolution-time', 'resolution-trends', 'Durées valides : 8'],
+      ['historical-sla', 'historical-sla-trends', '8 tickets éligibles'],
+      ['current-sla-intelligence', 'sla-risk-distribution', '2 prédictions réussies'],
+      ['workload', 'workload-by-agent', '2 agents en scope'],
+    ] as const;
+
+    for (const [sectionId, chartId, summary] of sectionsWithChartKpis) {
+      const section = container.querySelector(`#report-section-${sectionId}`);
+      expect(section?.querySelector(`.print-chart[data-chart-id="${chartId}"]`)).not.toBeNull();
+      expect(section).toHaveTextContent(summary);
+    }
+
+    const satisfaction = container.querySelector('#report-section-predicted-satisfaction');
+    expect(satisfaction?.querySelector('.print-chart[data-chart-id="satisfaction-current-distribution"]')).not.toBeNull();
+    expect(satisfaction?.querySelectorAll('[data-report-metric="Éligibles prédictifs"]')).toHaveLength(1);
+    expect(satisfaction).toHaveTextContent('Les scores prédits ne sont pas des notes enregistrées par les clients');
+
+    const topsis = container.querySelector('#report-section-topsis');
+    expect(topsis).toHaveTextContent('Tickets classés présentés : 2.');
+    expect(topsis?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(2);
+    expect(topsis?.querySelector('.report-callout')?.textContent).not.toContain('éligibles');
+  });
+
   it('prints missing-duration tickets separately without a rank or score', () => {
     const report = createReport();
     report.topsis.unrankedTickets = [{
@@ -354,8 +441,13 @@ describe('canonical report rendering', () => {
       expect(card?.querySelector('dl')).toBeNull();
       expect(card?.textContent).not.toMatch(/Définition|Population\s*:|Observation\s*:/);
     }
-    expect(container.textContent).not.toMatch(/OBSERVÉ · (Activité HelpDesk|Résolution|SLA historique|Notes enregistrées|Volumes par agent)/);
-    expect(container.textContent).not.toMatch(/PRÉDICTION · (Risque SLA actuel|Satisfaction actuelle)/);
+    expect(container.textContent).toContain('OBSERVÉ · Activité HelpDesk');
+    expect(container.textContent).toContain('OBSERVÉ · Résolution');
+    expect(container.textContent).toContain('OBSERVÉ · SLA historique');
+    expect(container.textContent).toContain('PRÉDICTION · Risque SLA actuel');
+    expect(container.textContent).toContain('OBSERVÉ · Notes enregistrées');
+    expect(container.textContent).toContain('PRÉDICTION · Satisfaction actuelle');
+    expect(container.textContent).toContain('OBSERVÉ · Volumes par agent');
   });
 
   it('prints methodology dates, distinct populations, model limitations, and the scoped SLA alert rule', () => {
@@ -432,7 +524,9 @@ describe('canonical report rendering', () => {
       status: 'AVAILABLE',
     };
     const { container } = render(
-      <ChartPanel chart={chart} narratives={new Map([[chart.chartId, 'Résumé du graphique.']])} />,
+      <ThemeContext.Provider value={{ theme: 'light', toggleTheme: () => undefined }}>
+        <ChartPanel chart={chart} narratives={new Map([[chart.chartId, 'Résumé du graphique.']])} />
+      </ThemeContext.Provider>,
     );
     const headers = container.querySelectorAll('th');
     const valueCells = container.querySelectorAll('td');
@@ -443,6 +537,7 @@ describe('canonical report rendering', () => {
       expect(header).not.toHaveClass('text-black');
     });
     expect(valueCells[1]?.style.color).toBe('rgb(81, 66, 51)');
+    expect(valueCells[0]?.style.color).toBe('rgb(81, 66, 51)');
   });
 
   it('renders every recommendation for one finding and every action plan item in the screen view', () => {
@@ -1023,9 +1118,9 @@ describe('canonical report rendering', () => {
   it('uses the dark and light brand logos in the report without period or internship duration', () => {
     const { container } = renderPrintView(createReport());
 
-    expect(container.querySelector('.report-cover-wordmark')?.getAttribute('src')).toBe('/logo_smart_tickets.png');
+    expect(container.querySelector('.report-cover-wordmark')?.getAttribute('src')).toBe('/smart-tickets-logo-fond-sombre.png');
     expect(container.querySelector('.report-cover-wordmark')?.getAttribute('alt')).toBe('SMART TICKETS');
-    expect(container.querySelector('.report-toc-wordmark')?.getAttribute('src')).toBe('/logo_smart_tickets.png');
+    expect(container.querySelector('.report-toc-wordmark')?.getAttribute('src')).toBe('/smart-tickets-logo-fond-clair.png');
     expect(container.querySelector('.report-toc-wordmark')?.getAttribute('alt')).toBe('SMART TICKETS');
     expect(container.querySelector('.report-cover-meta')?.textContent).not.toContain('Période');
     expect(container.textContent).not.toContain('6 July');
@@ -1037,8 +1132,8 @@ describe('canonical report rendering', () => {
     report.topsis = {
       scope: 'CURRENT_OPEN_TICKETS',
       totalPopulation: 12,
-      eligibleForRanking: 1,
-      excludedCount: 11,
+      eligibleForRanking: 11,
+      excludedCount: 1,
       appliedFilters: ['Priority'],
       ignoredFilters: ['From', 'To', 'Status'],
       exclusions: {
@@ -1049,20 +1144,20 @@ describe('canonical report rendering', () => {
         estimatedDurationUnavailable: 4,
       },
       predictiveAsOf: '2026-02-01T00:00:00Z',
-      rankings: [{
-        ticketId: 42,
-        title: 'Ticket test',
+      rankings: Array.from({ length: 11 }, (_, index) => ({
+        ticketId: 42 + index,
+        title: index === 0 ? 'Ticket test' : `Ticket test ${index + 1}`,
         client: 'Client test',
         category: 'Support',
         priority: 'High',
-        rank: 1,
+        rank: index + 1,
         proximityCoefficient: 0.75,
         slaRisk: 0.8,
         predictedSatisfaction: 2,
         estimatedDurationMinutes: 30,
         slaPredictionAvailable: true,
         satisfactionPredictionAvailable: true,
-      }],
+      })),
       unrankedTickets: [{
         ticketId: 99,
         title: 'Durée inconnue',
@@ -1086,13 +1181,17 @@ describe('canonical report rendering', () => {
     expect(container.textContent).not.toContain('Les statistiques sont calculées');
     expect(container.textContent).toContain('Ticket test');
     expect(topsis?.querySelector('[data-report-metric="Population évaluée"] dd')).toHaveTextContent('12');
-    expect(topsis?.querySelector('[data-report-metric="Éligibles TOPSIS"] dd')).toHaveTextContent('1');
-    expect(topsis?.querySelector('[data-report-metric="Exclus"] dd')).toHaveTextContent('11');
+    expect(topsis?.querySelector('[data-report-metric="Éligibles TOPSIS"] dd')).toHaveTextContent('11');
+    expect(topsis?.querySelector('[data-report-metric="Exclus"] dd')).toHaveTextContent('1');
     expect(topsis?.querySelector('[data-report-metric="Durée estimée indisponible"] dd')).toHaveTextContent('4');
     expect(topsis).toHaveTextContent('Durée estimée indisponible');
+    expect(topsis).toHaveTextContent('La durée estimée étant indisponible, aucun rang ni score TOPSIS n’est attribué à ces tickets.');
+    expect(topsis).toHaveTextContent('Tickets classés présentés : 11.');
+    expect(topsis?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(11);
     expect(topsis?.querySelector('table')?.textContent).not.toContain('Durée inconnue');
     const unrankedTable = topsis?.querySelector('div.report-callout table');
     expect(unrankedTable?.textContent).toContain('Durée inconnue');
+    expect(unrankedTable?.textContent).toContain('Durée estimée indisponible');
     expect(unrankedTable?.textContent).not.toContain('Rang');
     expect(unrankedTable?.textContent).not.toContain('Score');
   });

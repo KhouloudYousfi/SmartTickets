@@ -139,7 +139,85 @@ function averageRiskProbabilityText() {
 
 describe('PredictionSLA', () => {
   beforeEach(() => vi.clearAllMocks());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps pagination on its run and starts a fresh run on manual refresh', async () => {
+    const firstRunPageOne: SlaPredictionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'run-1',
+      riskTickets: { ...dashboard.riskTickets, pageSize: 1, totalCount: 2, totalPages: 2 },
+    };
+    const firstRunPageTwo: SlaPredictionDashboardResponse = {
+      ...firstRunPageOne,
+      riskTickets: {
+        ...firstRunPageOne.riskTickets,
+        items: [{ ...firstRunPageOne.riskTickets.items[0]!, ticketId: 2, ticketTitle: 'Second ticket' }],
+        page: 2,
+      },
+    };
+    const secondRunPageOne = { ...firstRunPageOne, dashboardRunId: 'run-2' };
+    let newRunCount = 0;
+    vi.mocked(predictionsApi.getSlaDashboard).mockImplementation(async (query) => {
+      if (query?.dashboardRunId === 'run-1' && query.page === 2) return firstRunPageTwo;
+      if (query?.dashboardRunId === 'run-1') return firstRunPageOne;
+      newRunCount += 1;
+      return newRunCount === 1 ? firstRunPageOne : secondRunPageOne;
+    });
+
+    render(<PredictionSLA />);
+    await screen.findByText('Probabilité moyenne');
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dashboardRunId: 'run-1', page: 1 }),
+      expect.any(AbortSignal),
+    ));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dashboardRunId: 'run-1', page: 2 }),
+      expect.any(AbortSignal),
+    ));
+    expect(await screen.findByText('Second ticket')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser le dashboard SLA' }));
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dashboardRunId: undefined, page: 1 }),
+      expect.any(AbortSignal),
+    ));
+    await waitFor(() => expect(screen.getAllByText('Page 1 / 2').length).toBeGreaterThan(0));
+  }, 15_000);
+
+  it('polls for a fresh SLA run without reusing the previous run id', async () => {
+    vi.useFakeTimers();
+    const firstRun = { ...dashboard, dashboardRunId: 'run-1' };
+    const secondRun = { ...dashboard, dashboardRunId: 'run-2' };
+    vi.mocked(predictionsApi.getSlaDashboard)
+      .mockResolvedValueOnce(firstRun)
+      .mockResolvedValueOnce(firstRun)
+      .mockResolvedValueOnce(secondRun)
+      .mockResolvedValue(secondRun);
+
+    render(<PredictionSLA />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Probabilité moyenne')).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const calls = vi.mocked(predictionsApi.getSlaDashboard).mock.calls;
+    expect(calls.slice(2).some(([query]) =>
+      query?.dashboardRunId === undefined && query?.page === 1)).toBe(true);
+    expect(screen.getByText('Probabilité moyenne')).toBeInTheDocument();
+  }, 15_000);
 
   it('anime la probabilité moyenne initiale jusqu’au pourcentage affiché', async () => {
     const animation = mockAnimationFrames();
@@ -493,6 +571,8 @@ describe('PredictionSLA', () => {
   });
 
   it('navigates the monthly SLA trend with compact range presets', async () => {
+    vi.mocked(predictionsApi.getSlaDashboard).mockResolvedValue(dashboard);
+    vi.stubGlobal('IntersectionObserver', undefined);
     render(<PredictionSLA />);
 
     const range = await screen.findByTestId('timeline-range-chart');

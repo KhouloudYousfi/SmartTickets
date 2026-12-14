@@ -46,15 +46,16 @@ public sealed class SwaggerAuthenticationTests
         Assert.Contains("Bearer prefix", bearerScheme.Value.Description);
 
         var login = document.Paths["/api/Auth/login"].Operations[OperationType.Post];
+        var register = document.Paths["/api/Auth/register"].Operations[OperationType.Post];
         var profile = document.Paths["/api/Auth/me"].Operations[OperationType.Get];
         var mlHealth = document.Paths["/api/health/ml"].Operations[OperationType.Get];
 
         Assert.Empty(login.Security);
+        Assert.Empty(register.Security);
         Assert.Single(profile.Security);
         Assert.Contains("authenticated user", profile.Description);
         Assert.DoesNotContain(document.Paths.Keys, path => path.Contains("/api/MlTraining/", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(document.Paths.Keys, path => path.Contains("/api/debug/", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain("/api/Auth/register", document.Paths.Keys);
         Assert.Empty(mlHealth.Security);
         Assert.Contains("503", mlHealth.Responses.Keys);
     }

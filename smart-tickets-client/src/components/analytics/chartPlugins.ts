@@ -30,6 +30,24 @@ function emphasizeColor(): string {
   return chartOrangePalette.primary;
 }
 
+function chartTextColors() {
+  return document.documentElement.dataset.theme === 'light'
+    ? {
+      primary: '#332B24',
+      muted: '#75695E',
+      legendPrimary: '#332B24',
+      legendMuted: '#75695E',
+      surface: '#FFFEFC',
+    }
+    : {
+      primary: '#f5f5f5',
+      muted: '#a3a3a3',
+      legendPrimary: '#ffffff',
+      legendMuted: '#737373',
+      surface: '#2b2723',
+    };
+}
+
 function muteColor(color: string): string {
   const channels = rgbChannels(color);
   return channels ? `rgba(${channels.join(', ')}, 0.28)` : color;
@@ -96,17 +114,18 @@ export const sharedDonutOptions = {
           const values = (dataset?.data ?? []).map((value) => Number(value));
           const total = values.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
           const colors = Array.isArray(dataset?.backgroundColor) ? dataset.backgroundColor : [];
+          const textColors = chartTextColors();
           return (chart.data.labels ?? []).map((label, index) => {
             const count = Number.isFinite(values[index]) ? values[index] : 0;
             const percentage = total > 0 ? ` (${((count / total) * 100).toFixed(1)}%)` : '';
             return {
               text: `${String(label)} · ${count.toLocaleString('fr-FR')}${percentage}`,
               fillStyle: typeof colors[index] === 'string' ? colors[index] : '#f05a28',
-              strokeStyle: '#141414',
+              strokeStyle: textColors.surface,
               lineWidth: 2,
               fontColor: (selectedDonutIndexes.get(chart) ?? -1) < 0 || selectedDonutIndexes.get(chart) === index
-                ? '#ffffff'
-                : '#737373',
+                ? textColors.legendPrimary
+                : textColors.legendMuted,
               hidden: !chart.getDataVisibility(index),
               index,
             };
@@ -159,15 +178,16 @@ export const donutSelectionPlugin: Plugin<'doughnut'> = {
     const displayedValue = hasSelection ? values[selectedIndex] : total;
     const displayedLabel = hasSelection ? String(chart.data.labels?.[selectedIndex] ?? '') : 'Tickets';
     const percentage = hasSelection ? `${((displayedValue / total) * 100).toFixed(1)}%` : displayedValue.toLocaleString('fr-FR');
+    const textColors = chartTextColors();
 
     const context = chart.ctx;
     context.save();
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillStyle = '#f5f5f5';
+    context.fillStyle = textColors.primary;
     context.font = '600 16px Inter, sans-serif';
     context.fillText(percentage, centerX, centerY - 6, innerRadius * 1.65);
-    context.fillStyle = '#a3a3a3';
+    context.fillStyle = textColors.muted;
     context.font = '11px Inter, sans-serif';
     context.fillText(displayedLabel, centerX, centerY + 13, innerRadius * 1.7);
     context.restore();

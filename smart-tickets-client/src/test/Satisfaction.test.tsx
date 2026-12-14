@@ -351,11 +351,11 @@ describe('Satisfaction', () => {
     expect(distributionChart).toHaveAttribute('data-value-count', '5');
     expect((distributionChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(430);
     const levelBars = distributionChart.querySelectorAll('.mt-1.h-3 > div');
-    expect(levelBars[0]).toHaveStyle({ backgroundColor: 'rgb(22, 163, 74)' });
-    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(132, 204, 22)' });
-    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(245, 158, 11)' });
-    expect(levelBars[3]).toHaveStyle({ backgroundColor: 'rgb(249, 115, 22)' });
-    expect(levelBars[4]).toHaveStyle({ backgroundColor: 'rgb(220, 38, 38)' });
+    expect(levelBars[0]).toHaveStyle({ backgroundColor: 'rgb(169, 79, 37)' });
+    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(207, 116, 64)' });
+    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(169, 154, 136)' });
+    expect(levelBars[3]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
+    expect(levelBars[4]).toHaveStyle({ backgroundColor: 'rgb(143, 76, 53)' });
     expect(population).toHaveAttribute('data-score-bin-total', '430');
     expect(population).toHaveAttribute('data-score-label-count', '8');
     expect(population).toHaveAttribute('data-score-bin-values', '430,0,0,0,0,0,0,0');
@@ -595,10 +595,95 @@ describe('Satisfaction', () => {
 
     await waitFor(() => {
       expect(vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls.map(([query]) => query))
-        .toContainEqual(expect.objectContaining({ page: 2 }));
+        .toContainEqual(expect.objectContaining({ page: 2, dashboardRunId: 'snapshot-1' }));
     });
-    expect(vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls.some(([query]) =>
-      query?.dashboardRunId === 'snapshot-1' && query.page === 2)).toBe(true);
+  });
+
+  it('synchronizes page state when the API clamps the requested risk-ticket page', async () => {
+    const atRiskTickets = Array.from({ length: 10 }, (_, index) => ({
+      ...dashboard.riskTickets.items[0],
+      ticketId: index + 1,
+      ticketReference: `Ticket ${index + 1}`,
+    }));
+    const pageOne: SatisfactionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'snapshot-1',
+      totalEligible: 11,
+      successfulPredictions: 11,
+      predictionPopulationCount: 11,
+      riskTicketCount: 11,
+      predictionDistribution: [
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
+        { level: 'Insatisfait', count: 11, percentage: 100 },
+        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
+      ],
+      distribution: [
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
+        { level: 'Insatisfait', count: 11, percentage: 100 },
+        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
+      ],
+      scoreDistribution: [{ label: '[2.5,3.0)', count: 11, percentage: 100 }],
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        predictionCount: 11,
+        rawScoreCount: 11,
+        countBelow3: 11,
+        count3ToLessThan4: 0,
+      },
+      kpis: {
+        ...dashboard.kpis,
+        ticketsAnalyzed: 11,
+        lowSatisfactionTickets: 11,
+        atRiskTickets: 11,
+      },
+      riskTickets: {
+        ...dashboard.riskTickets,
+        items: atRiskTickets,
+        totalCount: 11,
+        page: 1,
+        pageSize: 10,
+        totalPages: 2,
+      },
+    };
+    const clampedPage: SatisfactionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'snapshot-1',
+      riskTickets: {
+        ...dashboard.riskTickets,
+        totalCount: 1,
+        page: 1,
+        pageSize: 10,
+        totalPages: 1,
+      },
+    };
+    let clampRequested = false;
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockImplementation(async (query) => {
+      if (query?.page === 2) {
+        clampRequested = true;
+        return clampedPage;
+      }
+      if (clampRequested && query?.dashboardRunId === 'snapshot-1') return clampedPage;
+      return pageOne;
+    });
+    render(<Satisfaction />);
+
+    const pageSize = await screen.findByLabelText('Taille de page');
+    fireEvent.change(pageSize, { target: { value: '10' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Page suivante' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+
+    await waitFor(() => {
+      const calls = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls;
+      expect(calls.some(([query]) => query?.page === 2)).toBe(true);
+      expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({
+        page: 1,
+        dashboardRunId: 'snapshot-1',
+      }));
+    });
   });
 
   it('renders forecast values on their target months and removes the partial-month warning message', async () => {

@@ -396,15 +396,16 @@ public sealed class PredictiveDashboardAggregationServiceTests
 
         var rankingStarted = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        var rankingResult = new TaskCompletionSource<IReadOnlyList<RankingResponse>>(
+        var rankingResult = new TaskCompletionSource<RankingSummaryResponse>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var rankingService = new Mock<ITopsisRankingService>();
         rankingService
-            .Setup(service => service.RankAsync(
+            .Setup(service => service.RankWithSummaryAsync(
                 It.IsAny<IReadOnlyCollection<Ticket>>(),
                 It.IsAny<IReadOnlyCollection<PredictiveTicketSnapshot>>(),
                 10,
-                It.IsAny<DateTime>()))
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
                 rankingStarted.TrySetResult();
@@ -424,16 +425,29 @@ public sealed class PredictiveDashboardAggregationServiceTests
         var firstRequest = CreateService().BuildDashboardAsync();
         await rankingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var secondRequest = CreateService().BuildDashboardAsync();
-        rankingResult.SetResult(Array.Empty<RankingResponse>());
+        rankingResult.SetResult(new RankingSummaryResponse
+        {
+            UnrankedTickets = new[]
+            {
+                new UnrankedTicketResponse
+                {
+                    TicketId = 99,
+                    TitreTicket = "Durée absente",
+                    Reason = "Durée estimée indisponible"
+                }
+            }
+        });
 
         var results = await Task.WhenAll(firstRequest, secondRequest);
 
         Assert.Same(results[0], results[1]);
-        rankingService.Verify(service => service.RankAsync(
+        Assert.Equal("Durée estimée indisponible", Assert.Single(results[0].TopPrioritairesNonClasses).Reason);
+        rankingService.Verify(service => service.RankWithSummaryAsync(
             It.IsAny<IReadOnlyCollection<Ticket>>(),
             It.IsAny<IReadOnlyCollection<PredictiveTicketSnapshot>>(),
             10,
-            It.IsAny<DateTime>()), Times.Once);
+            It.IsAny<DateTime>(),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

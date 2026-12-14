@@ -140,10 +140,21 @@ export interface RankingExclusionReasons {
   satisfactionUnavailable: number;
   invalidSlaProbability: number;
   invalidSatisfactionScore: number;
+  estimatedDurationUnavailable: number;
+}
+
+export interface UnrankedTicketResponse {
+  ticketId: number;
+  reference: string;
+  titreTicket: string;
+  nomClient: string;
+  priorite: string;
+  reason: string;
 }
 
 export interface RankingSummaryResponse {
   rankings: RankingResponse[];
+  unrankedTickets: UnrankedTicketResponse[];
   totalPopulation: number;
   eligibleForRanking: number;
   excludedCount: number;
@@ -311,6 +322,7 @@ export interface DashboardPredictifDTO {
   topSlaTickets: PredictiveSlaTicketDTO[];
   topSatisfactionTickets: PredictiveSatisfactionTicketDTO[];
   topPrioritaires: RankingResponse[];
+  topPrioritairesNonClasses: UnrankedTicketResponse[];
   modelMetrics: ModelMetricsDTO;
   generatedAt: string;
   // Legacy fields remain typed because other screens may still consume them.

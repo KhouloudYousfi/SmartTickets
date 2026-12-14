@@ -627,11 +627,11 @@ public sealed class AnalyticsServiceTests
     }
 
     [Fact]
-    public async Task SlaRiskTrend_UsesUtcMonthBoundariesAndOneAsOfReference()
+    public async Task SlaRiskTrend_UsesTunisMonthBoundariesAndOneAsOfReference()
     {
         await using var db = CreateContext();
         var reference = Utc(2026, 3, 15, 12);
-        var monthBoundary = Utc(2026, 3, 1);
+        var monthBoundary = Utc(2026, 3, 1).AddHours(-1);
         db.Companies.Add(new Companies
         {
             Id = 1,
@@ -698,6 +698,45 @@ public sealed class AnalyticsServiceTests
         Assert.DoesNotContain(
             response.Points,
             point => point.DataType == "HistoricalActual" && point.Period == "2026-03");
+    }
+
+    [Fact]
+    public async Task SlaRiskTrend_GroupsClosuresByTunisMonthAcrossYearBoundary()
+    {
+        await using var db = CreateContext();
+        var asOf = Utc(2027, 1, 1).AddMinutes(30);
+        db.Companies.Add(new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Test company",
+            MaxHeuresTraitementTicket = 24m
+        });
+        var decemberClosure = new DateTime(2026, 12, 31, 22, 59, 59, DateTimeKind.Utc);
+        var januaryBoundaryClosure = Utc(2026, 12, 31, 23);
+        var priorJanuaryClosure = Utc(2025, 12, 31, 23);
+        db.Tickets.AddRange(
+            Ticket(1, TicketStatus.Clos, decemberClosure.AddHours(-1), decemberClosure, 1500),
+            Ticket(2, TicketStatus.Clos, januaryBoundaryClosure.AddHours(-1), januaryBoundaryClosure, 500),
+            Ticket(3, TicketStatus.Clos, priorJanuaryClosure.AddHours(-1), priorJanuaryClosure, 500));
+        await db.SaveChangesAsync();
+
+        var response = await new SlaRiskTrendService(
+            db,
+            Mock.Of<ISlaPredictionService>(),
+            new FixedTimeProvider(asOf)).GetAsync();
+
+        var decemberPoint = Assert.Single(response.Points, point =>
+            point.DataType == "HistoricalActual" && point.Period == "2026-12");
+        Assert.Equal(1, decemberPoint.TotalCount);
+        Assert.Equal(1, decemberPoint.BreachCount);
+        var priorJanuaryPoint = Assert.Single(response.Points, point =>
+            point.DataType == "HistoricalActual" && point.Period == "2026-01");
+        Assert.Equal(1, priorJanuaryPoint.TotalCount);
+        Assert.Equal(0, priorJanuaryPoint.BreachCount);
+        Assert.Contains(response.Points, point =>
+            point.DataType == "CurrentPredicted" && point.Period == "2027-01");
+        Assert.DoesNotContain(response.Points, point =>
+            point.DataType == "HistoricalActual" && point.Period == "2027-01");
     }
 
     [Fact]

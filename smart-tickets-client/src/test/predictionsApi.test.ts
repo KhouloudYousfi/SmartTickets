@@ -14,7 +14,9 @@ const summary: RankingSummaryResponse = {
     satisfactionUnavailable: 0,
     invalidSlaProbability: 0,
     invalidSatisfactionScore: 0,
+    estimatedDurationUnavailable: 0,
   },
+  unrankedTickets: [],
 };
 
 describe('predictionsApi.getRanking', () => {

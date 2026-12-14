@@ -10,3 +10,14 @@ public sealed class DashboardRunUnavailableException : InvalidOperationException
 
     public string RunId { get; }
 }
+
+public sealed class SlaDashboardModelGenerationChangedException : InvalidOperationException
+{
+    public SlaDashboardModelGenerationChangedException(IEnumerable<string> generationIds)
+        : base("La génération du modèle SLA a changé pendant la création du snapshot.")
+    {
+        GenerationIds = generationIds.OrderBy(value => value, StringComparer.Ordinal).ToArray();
+    }
+
+    public IReadOnlyList<string> GenerationIds { get; }
+}

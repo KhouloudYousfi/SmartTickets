@@ -158,7 +158,7 @@ public sealed class ReportTopsisExclusionDto
     public int SatisfactionUnavailable { get; init; }
     public int InvalidSlaProbability { get; init; }
     public int InvalidSatisfactionScore { get; init; }
-    public int? EstimatedDurationUnavailable { get; init; }
+    public int EstimatedDurationUnavailable { get; init; }
 }
 
 public sealed class ReportTopsisUnrankedTicketDto

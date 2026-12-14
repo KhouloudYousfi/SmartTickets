@@ -1,5 +1,6 @@
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
+using System.Text.Json.Serialization;
 
 namespace SmartTickets.ML.DTOs;
 
@@ -26,6 +27,24 @@ public sealed class PredictiveTicketSnapshot
     public NiveauSatisfaction? PredictedSatisfactionLevel { get; init; }
     public bool TopsisEligible { get; init; }
     public PredictionCompleteness PredictionCompleteness { get; init; }
+    [JsonIgnore]
+    public DateTime? PredictionAsOfUtc { get; init; }
+    [JsonIgnore]
+    public string? SlaModelGenerationId { get; init; }
+    [JsonIgnore]
+    public int? SlaModelVersion { get; init; }
+    [JsonIgnore]
+    public string? SlaModelArtifactHash { get; init; }
+    [JsonIgnore]
+    public string? SlaModelMetadataHash { get; init; }
+    [JsonIgnore]
+    public string? SatisfactionModelGenerationId { get; init; }
+    [JsonIgnore]
+    public int? SatisfactionModelVersion { get; init; }
+    [JsonIgnore]
+    public string? SatisfactionModelArtifactHash { get; init; }
+    [JsonIgnore]
+    public string? SatisfactionModelMetadataHash { get; init; }
 }
 
 public enum PredictionCompleteness

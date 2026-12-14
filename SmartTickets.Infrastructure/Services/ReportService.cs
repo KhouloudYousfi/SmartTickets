@@ -800,6 +800,15 @@ public sealed class ReportService : IReportService
                     PredictedSatisfactionLevel = snapshot.SatisfactionScore.HasValue
                         ? MapSatisfactionLevel(snapshot.SatisfactionScore.Value)
                         : null,
+                    PredictionAsOfUtc = snapshot.PredictionAsOfUtc,
+                    SlaModelGenerationId = snapshot.SlaModelGenerationId,
+                    SlaModelVersion = snapshot.SlaModelVersion,
+                    SlaModelArtifactHash = snapshot.SlaModelArtifactHash,
+                    SlaModelMetadataHash = snapshot.SlaModelMetadataHash,
+                    SatisfactionModelGenerationId = snapshot.SatisfactionModelGenerationId,
+                    SatisfactionModelVersion = snapshot.SatisfactionModelVersion,
+                    SatisfactionModelArtifactHash = snapshot.SatisfactionModelArtifactHash,
+                    SatisfactionModelMetadataHash = snapshot.SatisfactionModelMetadataHash,
                     TopsisEligible = hasSlaAssessment
                         && snapshot.SatisfactionScore.HasValue
                 };
@@ -809,7 +818,6 @@ public sealed class ReportService : IReportService
         var summary = await _topsisRankingService
             .RankWithSummaryAsync(tickets, predictiveSnapshots, topN: 0, asOf: asOf, cancellationToken)
             .ConfigureAwait(false);
-        var rankedTicketIds = summary.Rankings.Select(ranking => ranking.TicketId).ToHashSet();
 
         return new ReportTopsisDto
         {
@@ -824,7 +832,8 @@ public sealed class ReportService : IReportService
                 SlaUnavailable = summary.ExclusionReasons.SlaUnavailable,
                 SatisfactionUnavailable = summary.ExclusionReasons.SatisfactionUnavailable,
                 InvalidSlaProbability = summary.ExclusionReasons.InvalidSlaProbability,
-                InvalidSatisfactionScore = summary.ExclusionReasons.InvalidSatisfactionScore
+                InvalidSatisfactionScore = summary.ExclusionReasons.InvalidSatisfactionScore,
+                EstimatedDurationUnavailable = summary.ExclusionReasons.EstimatedDurationUnavailable
             },
             Rankings = summary.Rankings.Select(ranking => new ReportTopsisItemDto
             {
@@ -841,17 +850,14 @@ public sealed class ReportService : IReportService
                 SlaPredictionAvailable = ranking.SlaPredictionAvailable,
                 SatisfactionPredictionAvailable = ranking.SatisfactionPredictionAvailable
             }).ToList(),
-            UnrankedTickets = tickets
-                .Where(ticket => !rankedTicketIds.Contains(ticket.Id))
-                .Select(ticket => new ReportTopsisUnrankedTicketDto
-                {
-                    TicketId = ticket.Id,
-                    Title = ticket.Titre,
-                    Client = ticket.Client?.RaisonSociale ?? string.Empty,
-                    Priority = ticket.Priorite.ToString(),
-                    Reason = "Aucun motif détaillé n’est fourni par le moteur de classement."
-                })
-                .ToList()
+            UnrankedTickets = summary.UnrankedTickets.Select(ticket => new ReportTopsisUnrankedTicketDto
+            {
+                TicketId = ticket.TicketId,
+                Title = ticket.TitreTicket,
+                Client = ticket.NomClient,
+                Priority = ticket.Priorite,
+                Reason = ticket.Reason
+            }).ToList()
         };
     }
 

@@ -146,24 +146,46 @@ export default function PredictionSLA() {
   const [selectedTicket, setSelectedTicket] = useState<SlaRiskTicketItem | null>(null);
 
   const loadDashboard = useCallback(
-    (signal: AbortSignal) => predictionsApi.getSlaDashboard(query, signal),
+    (signal: AbortSignal, reason: 'load' | 'interval' | 'visibility' | 'manual') => {
+      const refreshRun = reason !== 'load';
+      const requestQuery = refreshRun
+        ? { ...query, dashboardRunId: undefined, page: 1, overduePage: 1 }
+        : query;
+      return predictionsApi.getSlaDashboard(requestQuery, signal);
+    },
     [query],
   );
   const {
     data: dashboard,
     error,
     isRefreshing: loading,
+    refresh,
   } = useDashboardRefresh(loadDashboard, {
     refreshIntervalMs: DASHBOARD_REFRESH_INTERVALS_MS.sla,
     getErrorMessage: (err) => apiErrorMessage(err, 'Impossible de charger le dashboard SLA.'),
   });
 
   useEffect(() => {
+    if (dashboard?.dashboardRunId) {
+      setQuery((current) => current.dashboardRunId === dashboard.dashboardRunId
+        && current.page === dashboard.riskTickets.page
+        && current.overduePage === dashboard.overdueTickets.page
+        ? current
+        : {
+          ...current,
+          dashboardRunId: dashboard.dashboardRunId ?? undefined,
+          page: dashboard.riskTickets.page,
+          overduePage: dashboard.overdueTickets.page,
+        });
+    }
+  }, [dashboard]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       const search = searchInput.trim() || undefined;
       setQuery((current) => current.search === search
         ? current
-        : { ...current, search, page: 1, overduePage: 1 });
+        : { ...current, dashboardRunId: undefined, search, page: 1, overduePage: 1 });
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
@@ -181,6 +203,9 @@ export default function PredictionSLA() {
     setQuery((current) => ({
       ...current,
       [key]: value,
+      dashboardRunId: key === 'page' || key === 'overduePage'
+        ? current.dashboardRunId
+        : undefined,
       page: key === 'page' ? (value as number) : key === 'overduePage' ? current.page : 1,
       overduePage: key === 'overduePage' ? (value as number) : key === 'page' ? current.overduePage : 1,
     }));
@@ -189,7 +214,7 @@ export default function PredictionSLA() {
       <div className="flex flex-col gap-6">
         {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-200 p-4 rounded-xl flex items-center gap-3"><AlertCircle className="w-5 h-5" />{error}</div>}
         {loading && <div role="status" className="text-gray-400 bg-white/5 rounded-xl p-4">Chargement du dashboard SLA…</div>}
-        {!loading && error && <button onClick={() => setQuery((current) => ({ ...current }))} className="self-start flex items-center gap-2 bg-white/5 hover:bg-white/10 text-white border border-white/10 px-4 py-2 rounded-xl text-sm"><RefreshCw className="w-4 h-4" /> Réessayer</button>}
+        {!loading && error && <button onClick={refresh} className="self-start flex items-center gap-2 bg-white/5 hover:bg-white/10 text-white border border-white/10 px-4 py-2 rounded-xl text-sm"><RefreshCw className="w-4 h-4" /> Réessayer</button>}
       </div>
     );
   }
@@ -327,6 +352,7 @@ export default function PredictionSLA() {
   return <div className="flex flex-col gap-6">
     <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div><h1 className="text-2xl font-bold text-white flex items-center gap-2"><ShieldAlert className="w-7 h-7 text-primary" /> Risque SLA</h1><p className="text-gray-400 text-sm">Risque SLA : estimation future du modèle. Priorité : criticité métier du ticket. Les échéances déjà dépassées sont suivies séparément.</p></div>
+      <button type="button" onClick={refresh} disabled={loading} aria-label="Actualiser le dashboard SLA" className="flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Actualiser</button>
     </header>
 
     {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-200 p-4 rounded-xl flex items-center gap-3"><AlertCircle className="w-5 h-5" />{error}; les données précédentes sont conservées.</div>}
@@ -455,7 +481,7 @@ export default function PredictionSLA() {
 
     {selectedTicket && <TicketDetailsOverlay
       ariaLabel={selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Détails du ticket avec échéance SLA dépassée' : 'Détails du ticket à risque SLA'}
-      kicker={selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'SmartTickets · Échéance SLA dépassée' : 'SmartTickets · Analyse du risque SLA'}
+      kicker={`SmartTickets · ${selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Échéance SLA dépassée' : 'Analyse du risque SLA'}`}
       title={selectedTicket.ticketTitle || `Ticket #${selectedTicket.ticketId}`}
       subtitle={`#${selectedTicket.ticketId} · ${selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Retard réel non établi' : 'Risque futur estimé'}`}
       badge={<><span className="priority-stamp">{selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'ÉCHÉANCE DÉPASSÉE' : `RISQUE · ${labelRisk(selectedTicket.riskLevel)}`}</span><span className="ticket-priority-caption">Priorité · {formatPriorityLabel(selectedTicket.priority)}</span></>}

@@ -76,11 +76,11 @@ const filterControlClass = 'mt-1 h-9 w-full rounded-lg border border-white/10 bg
 const satisfactionLevelOrder = ['Très satisfait', 'Satisfait', 'Neutre', 'Insatisfait', 'Très insatisfait'];
 const priorityOrder = ['Low', 'Medium', 'High', 'Critical'] as const;
 const satisfactionLevelColors: Record<string, string> = {
-  'Très satisfait': '#16a34a',
-  Satisfait: '#84cc16',
-  Neutre: '#f59e0b',
-  Insatisfait: '#f97316',
-  'Très insatisfait': '#dc2626',
+  'Très satisfait': '#a94f25',
+  Satisfait: '#cf7440',
+  Neutre: '#a99a88',
+  Insatisfait: '#c98258',
+  'Très insatisfait': '#8f4c35',
 };
 const scoreDistributionColors = [
   chartOrangePalette.dark,
@@ -243,7 +243,7 @@ function SatisfactionLevels({
         const { color, Icon } = styles[item.level] ?? styles.Neutre;
         return (
           <div key={item.level} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#1a1a1a]">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border" style={{ backgroundColor: 'var(--theme-elevated)', borderColor: 'var(--theme-border)' }}>
               <Icon className="h-6 w-6" style={{ color }} aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -251,7 +251,7 @@ function SatisfactionLevels({
                 <span className="truncate text-gray-300">{item.level}</span>
                 <span className="font-medium" style={{ color }}>{percentage.toFixed(0)}%</span>
               </div>
-              <div className="mt-1 h-3 overflow-hidden rounded-full bg-[#2a2a2a]">
+              <div className="mt-1 h-3 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--theme-chart-track)' }}>
                 <div className="h-full rounded-full transition-all duration-1000" style={{ width: `${percentage}%`, backgroundColor: color }} />
               </div>
             </div>
@@ -313,13 +313,22 @@ export default function Satisfaction() {
   }, [dashboard, dashboardRunId]);
 
   useEffect(() => {
+    if (dashboard) {
+      setPage((current) => current === dashboard.riskTickets.page ? current : dashboard.riskTickets.page);
+    }
+  }, [dashboard]);
+
+  useEffect(() => {
+    const nextSearch = search.trim();
+    if (nextSearch === debouncedSearch) return undefined;
+
     const timer = window.setTimeout(() => {
       setDashboardRunId(undefined);
-      setDebouncedSearch(search.trim());
+      setDebouncedSearch(nextSearch);
       setPage(1);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [debouncedSearch, search]);
 
   const updateFilter = (setter: (value: string) => void, value: string) => {
     setter(value);

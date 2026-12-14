@@ -10,6 +10,7 @@ import { apiErrorMessage } from '../../api/apiErrorMessage';
 import { ReportNarrativeBlock, ReportNarrativeChart, ReportRequest, ReportResponse } from '../../types/report';
 import { ReportPrintView } from './ReportPrintView';
 import { getReportChartKind, getReportChartSeriesColors } from './chartSemantics';
+import { useTheme } from '../../contexts/ThemeContext';
 import { chartOrangePalette, chartSeriesColors, chartSeriesFills } from '../../components/analytics/chartOptions';
 import { getEmptyActionPlanMessage, getFindingEvidence, getFindingReferenceLabel, getNextPaginationPage, isVerticalSlaRiskChart } from './reportUtils';
 import { buildMethodologyContent, buildPredictedSatisfactionMetricItems, buildReportChartNarratives, composeNarrativeParagraphs, formatClosureRateSummary, formatFrenchNumber, formatFrenchPercent, formatFrenchTopsisSatisfaction, formatFrenchTopsisScore, formatReportDateTime, formatReportPeriod, getReportChartNarrative, humanizeChartLabel, humanizeChartMetric, reportChartsForSection } from './narrativePresentation';
@@ -291,6 +292,7 @@ function ChartNarrative({ paragraph }: { paragraph: string }) {
 }
 
 export function ChartPanel({ chart, narratives }: { chart: ReportNarrativeChart; narratives: ReportChartNarratives }) {
+  const { theme } = useTheme();
   const chartKind = getReportChartKind(chart.chartId);
   const isTimeSeries = chartKind === 'line';
   const isMatrix = chartKind === 'matrix';
@@ -339,7 +341,7 @@ export function ChartPanel({ chart, narratives }: { chart: ReportNarrativeChart;
                   {colLabels.map((column) => {
                     const value = matrix.get(`${row}|${column}`);
                     const opacity = value == null ? 0 : Math.min(0.9, (value / maxValue) * 0.8 + 0.1);
-                    const foregroundColor = opacity >= 0.55 ? '#514233' : '#f5e9dd';
+                    const foregroundColor = theme === 'light' || opacity >= 0.55 ? '#514233' : '#f5e9dd';
                     return (
                       <td
                         key={`${row}-${column}`}
@@ -478,7 +480,7 @@ function ReportTables({ report, sectionId, topsisPage = 1, topsisPageSize = 10, 
       {report.topsis.unrankedTickets.length > 0 && <div className="mt-7 overflow-x-auto rounded-xl border border-[#7c2d12] bg-[#24130c]">
         <div className="border-b border-[#7c2d12] p-4">
           <h3 className="font-semibold text-white">Tickets non classés</h3>
-          <p className="mt-1 text-sm text-slate-300">Aucun rang ni score TOPSIS n’est fourni pour ces tickets. Les motifs détaillés ne sont pas disponibles.</p>
+          <p className="mt-1 text-sm text-slate-300">La durée estimée étant indisponible, aucun rang ni score TOPSIS n’est attribué à ces tickets.</p>
         </div>
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-[#1c110c] text-xs uppercase text-slate-400"><tr><th className="p-3">Ticket</th><th className="p-3">Client</th><th className="p-3">Priorité</th><th className="p-3">Motif</th></tr></thead>
@@ -777,7 +779,7 @@ export default function RapportPdf() {
       {section.id === 'real-satisfaction-notes' && report.satisfaction.real.noteCount > 0 && <MetricGrid items={[[ 'Moyenne historique', report.satisfaction.real.average == null ? '—' : report.satisfaction.real.average.toFixed(2)], ['Médiane historique', report.satisfaction.real.median == null ? '—' : report.satisfaction.real.median.toFixed(2)]]} />}
       {section.id === 'predicted-satisfaction' && <><p role="note" className="mb-4 text-xs font-semibold uppercase tracking-wide text-primary">PRÉDICTION · Satisfaction actuelle · Référence : {report.predictiveSatisfaction.predictiveAsOf ? formatReportDateTime(report.predictiveSatisfaction.predictiveAsOf, report.metadata.timeZone) : '—'}</p>{report.predictiveSatisfaction.predictionsSucceeded === 0 ? <p role="status" className="rounded border border-[#7c2d12] bg-[#24130c] p-4 text-sm text-[#f97316]">Aucune prédiction de satisfaction réussie n’est disponible pour cette population.</p> : <MetricGrid items={buildPredictedSatisfactionMetricItems(report.predictiveSatisfaction)} />}</>}
       {section.id === 'workload' && <><MetricGrid items={[['Agents en scope', report.workload.agents.length.toLocaleString()], ...(report.workload.agents.reduce((sum, item) => sum + item.activeTickets, 0) > 0 ? [['Tickets actifs', report.workload.agents.reduce((sum, item) => sum + item.activeTickets, 0).toLocaleString()] as [string, string]] : []), ['Tickets clôturés', report.workload.agents.reduce((sum, item) => sum + item.closedTickets, 0).toLocaleString()]]} /><ReportTables report={report} sectionId={section.id} /></>}
-      {section.id === 'topsis' && <><MetricGrid items={[[ 'Population', report.topsis.totalPopulation.toLocaleString()], ['Éligibles', report.topsis.eligibleForRanking.toLocaleString()], ...(report.topsis.excludedCount > 0 ? [['Exclus', report.topsis.excludedCount.toLocaleString()] as [string, string]] : []), ...(report.topsis.exclusions.estimatedDurationUnavailable != null && report.topsis.exclusions.estimatedDurationUnavailable > 0 ? [['Durée estimée indisponible', report.topsis.exclusions.estimatedDurationUnavailable.toLocaleString()] as [string, string]] : [])]} /><ReportTables report={report} sectionId={section.id} topsisPage={topsisPage} topsisPageSize={topsisPageSize} onTopsisPage={setTopsisPage} onTopsisPageSize={(size) => { setTopsisPageSize(size); setTopsisPage(1); }} /></>}
+      {section.id === 'topsis' && <><MetricGrid items={[[ 'Population', report.topsis.totalPopulation.toLocaleString()], ['Éligibles', report.topsis.eligibleForRanking.toLocaleString()], ...(report.topsis.excludedCount > 0 ? [['Exclus', report.topsis.excludedCount.toLocaleString()] as [string, string]] : []), ...(report.topsis.exclusions.estimatedDurationUnavailable > 0 ? [['Durée estimée indisponible', report.topsis.exclusions.estimatedDurationUnavailable.toLocaleString()] as [string, string]] : [])]} /><ReportTables report={report} sectionId={section.id} topsisPage={topsisPage} topsisPageSize={topsisPageSize} onTopsisPage={setTopsisPage} onTopsisPageSize={(size) => { setTopsisPageSize(size); setTopsisPage(1); }} /></>}
       {charts.length > 0 && <div className={`mt-8 grid gap-8 ${section.id === 'activity' || charts.length === 1 ? '' : 'lg:grid-cols-2'}`}>{charts.map((chart) => <ChartPanel key={chart.chartId} chart={chart} narratives={chartNarratives} />)}</div>}
       {section.id === 'findings-recommendations' && <>
         <CanonicalItems report={report} kind="findings" />
