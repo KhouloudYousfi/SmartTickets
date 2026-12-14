@@ -82,11 +82,23 @@ public sealed class RankingExclusionReasons
     public int SatisfactionUnavailable { get; set; }
     public int InvalidSlaProbability { get; set; }
     public int InvalidSatisfactionScore { get; set; }
+    public int EstimatedDurationUnavailable { get; set; }
+}
+
+public sealed class UnrankedTicketResponse
+{
+    public int TicketId { get; init; }
+    public string Reference { get; init; } = string.Empty;
+    public string TitreTicket { get; init; } = string.Empty;
+    public string NomClient { get; init; } = string.Empty;
+    public string Priorite { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
 }
 
 public sealed class RankingSummaryResponse
 {
     public IReadOnlyList<RankingResponse> Rankings { get; init; } = Array.Empty<RankingResponse>();
+    public IReadOnlyList<UnrankedTicketResponse> UnrankedTickets { get; init; } = Array.Empty<UnrankedTicketResponse>();
     public int TotalPopulation { get; init; }
     public int EligibleForRanking { get; init; }
     public int ExcludedCount { get; init; }

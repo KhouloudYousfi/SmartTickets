@@ -95,4 +95,41 @@ describe('donut center details', () => {
     expect(update).not.toHaveBeenCalled();
     expect(chart.getDatasetMeta).not.toHaveBeenCalled();
   });
+
+  it('uses the warm light palette for donut labels and center details', () => {
+    const previousTheme = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = 'light';
+    const fillStyles: string[] = [];
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      fillText: vi.fn(),
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      fillStyle: '',
+      font: '',
+    };
+    context.fillText.mockImplementation(() => fillStyles.push(context.fillStyle));
+    const arc = { getProps: () => ({ x: 100, y: 100, innerRadius: 40 }) };
+    const chart = {
+      config: { type: 'doughnut' },
+      data: { datasets: [{ data: [4], backgroundColor: ['#f05a28'] }], labels: ['Ouvert'] },
+      chartArea: { left: 0, right: 200, top: 0, bottom: 200 },
+      ctx: context,
+      getDatasetMeta: () => ({ data: [arc] }),
+      getDataVisibility: () => true,
+    } as unknown as Chart<'doughnut'>;
+
+    try {
+      const legend = sharedDonutOptions.plugins.legend.labels.generateLabels(chart);
+      expect(legend[0]?.fontColor).toBe('#332B24');
+
+      donutSelectionPlugin.afterDraw?.(chart, {} as never, {} as never);
+
+      expect(fillStyles).toEqual(['#332B24', '#75695E']);
+    } finally {
+      if (previousTheme === undefined) delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = previousTheme;
+    }
+  });
 });

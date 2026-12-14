@@ -4,6 +4,8 @@ using SmartTickets.Core.DTOs;
 
 public sealed class SlaPredictionDashboardResponse
 {
+    public string? DashboardRunId { get; init; }
+    public DateTime DashboardAsOfUtc { get; init; }
     public int TotalEligible { get; init; }
     public int SuccessfulPredictions { get; init; }
     public int FailedPredictions { get; init; }
@@ -147,6 +149,7 @@ public sealed class SlaRiskTicketItem
 
 public sealed class SlaRiskTicketQuery
 {
+    public string? DashboardRunId { get; init; }
     public int Page { get; init; } = 1;
     public int OverduePage { get; init; } = 1;
     public int PageSize { get; init; } = 20;

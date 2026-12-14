@@ -1,15 +1,16 @@
 import { Suspense, useLayoutEffect, useRef, useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, List, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, List, RotateCw } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
-import { useTheme } from '../../contexts/ThemeContext';
 import { LinkMicrosoftAccountButton } from '../auth/LinkMicrosoftAccountButton';
 import { GridCanvas } from './GridCanvas';
 import HeaderNotifications from './HeaderNotifications';
 import type { CriticalPriorityNotificationTicket } from '../../types/slaPrediction';
 import { SmartTicketsWordmark } from '../brand/SmartTicketsWordmark';
 import { ThemeToggleButton } from '../common/ThemeToggleButton';
+import { ParticleField } from '../common/ParticleField';
+import { PointerHalo } from '../common/PointerHalo';
 
 type Module = 'predictif' | 'analytics';
 type PageSection = { id: string; label: string };
@@ -158,8 +159,7 @@ function PageContentTransition() {
 }
 
 export function MainLayout() {
-  const { user, logout }  = useAuth();
-  const { theme } = useTheme();
+  const { logout, user }  = useAuth();
   const location    = useLocation();
   const navigate    = useNavigate();
   const mod: Module = location.pathname.startsWith('/analytics') ? 'analytics' : 'predictif';
@@ -229,7 +229,13 @@ export function MainLayout() {
 
   return (
     <div className={`app-shell text-text-primary font-body-md min-h-screen flex flex-col overflow-x-clip ${isReportRoute ? 'report-print-layout' : ''}`}>
-      {(isReportRoute || theme === 'dark') && <GridCanvas />}
+      <GridCanvas />
+      <PointerHalo />
+      <div className="app-ambient-effects" aria-hidden="true">
+        <div className="app-ambient-blob app-ambient-blob--left" />
+        <div className="app-ambient-blob app-ambient-blob--right" />
+        <ParticleField />
+      </div>
 
       {/* Wrapping layer for the whole UI to ensure it stays above the WebGL background */}
       <div className="relative z-10 flex flex-col flex-1">
@@ -238,7 +244,7 @@ export function MainLayout() {
 
         {/* Left: Logo */}
         <div className="order-1 flex min-w-0 shrink-0 items-center gap-1 sm:gap-sm">
-          <img src="/smart-tickets-icone.png"
+          <img src="/logo_smart_tickets.png"
                alt="Smart Tickets Logo"
                className="h-7 w-7 rounded-lg object-contain sm:h-9 sm:w-9" />
           <h1 className="whitespace-nowrap font-h1 text-[15px] font-bold uppercase leading-none tracking-tighter sm:text-[20px]">
@@ -270,9 +276,9 @@ export function MainLayout() {
             title="Actualiser la page"
             className="header-tool-button group flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-gray-300 transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <RefreshCw aria-hidden="true" className="h-4 w-4 transition-[transform,color] duration-300 group-hover:rotate-180 group-hover:text-primary motion-reduce:transition-none" />
+            <RotateCw aria-hidden="true" className="h-4 w-4 transition-[transform,color] duration-500 group-hover:rotate-[360deg] group-hover:text-primary motion-reduce:transition-none" />
           </button>
-          {!isReportRoute && <ThemeToggleButton className="header-tool-button" />}
+          <ThemeToggleButton className="header-tool-button" />
           <HeaderNotifications
             onSelectTicket={(ticket: CriticalPriorityNotificationTicket) => navigate('/predictif/priorisation', {
               state: { criticalNotification: ticket },

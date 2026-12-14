@@ -1,3 +1,5 @@
+import { Chart as ChartJS, type Chart, type Plugin } from 'chart.js';
+
 export const chartOrangePalette = {
   primary: '#f05a28',
   secondary: '#d9481b',
@@ -97,3 +99,73 @@ export const sharedLineOptions = {
   ...sharedCartesianOptions,
   animations: { y: { from: 0 } },
 };
+
+function applyChartTheme(chart: Chart, isLight: boolean) {
+  const textColor = isLight ? '#5E544A' : '#cbd5e1';
+  const gridColor = isLight ? 'rgba(112, 82, 54, 0.16)' : 'rgba(203, 213, 225, 0.12)';
+  const tooltipBackground = isLight ? '#FFFEFC' : '#171717';
+  const tooltipText = isLight ? '#332B24' : '#e2e8f0';
+  const chartSurface = isLight ? '#FBF8F3' : '#2B2723';
+
+  chart.options.color = textColor;
+
+  const legend = chart.options.plugins?.legend;
+  if (legend && legend.labels) {
+    legend.labels.color = textColor;
+  }
+
+  const tooltip = chart.options.plugins?.tooltip;
+  if (tooltip) {
+    tooltip.backgroundColor = tooltipBackground;
+    tooltip.titleColor = isLight ? '#332B24' : '#FFFFFF';
+    tooltip.bodyColor = tooltipText;
+  }
+
+  const scales = chart.options.scales;
+  if (scales) {
+    Object.values(scales).forEach((scale) => {
+      if (!scale || typeof scale !== 'object') return;
+      if ('ticks' in scale && scale.ticks) scale.ticks.color = textColor;
+      if ('grid' in scale && scale.grid) scale.grid.color = gridColor;
+      if ('title' in scale && scale.title) scale.title.color = textColor;
+      if ('pointLabels' in scale && scale.pointLabels) scale.pointLabels.color = textColor;
+    });
+  }
+
+  chart.data.datasets.forEach((dataset) => {
+    if (
+      typeof dataset.borderColor === 'string'
+      && ['#141414', '#fbf8f3', '#2b2723'].includes(dataset.borderColor.toLowerCase())
+    ) {
+      dataset.borderColor = chartSurface;
+    }
+  });
+}
+
+const themeSyncPlugin: Plugin = {
+  id: 'smartTicketsChartTheme',
+  beforeUpdate(chart) {
+    applyChartTheme(chart, document.documentElement.dataset.theme === 'light');
+  },
+};
+
+ChartJS.register(themeSyncPlugin);
+
+export function updateChartsForTheme() {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const textColor = isLight ? '#5E544A' : '#cbd5e1';
+  const gridColor = isLight ? 'rgba(112, 82, 54, 0.16)' : 'rgba(203, 213, 225, 0.12)';
+
+  ChartJS.defaults.color = textColor;
+  ChartJS.defaults.borderColor = gridColor;
+
+  Object.values(ChartJS.instances).forEach((chart) => {
+    applyChartTheme(chart, isLight);
+    chart.update('none');
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('smart-tickets-theme-change', updateChartsForTheme);
+  window.setTimeout(updateChartsForTheme, 0);
+}

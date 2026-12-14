@@ -113,7 +113,7 @@ export default function HeaderNotifications({ onSelectTicket }: HeaderNotificati
         aria-label="Alertes critiques"
         aria-expanded={isOpen}
         aria-controls="header-critical-notifications"
-        className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-gray-300 transition-colors hover:border-primary/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="header-tool-button relative flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-gray-300 transition-colors hover:border-primary/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
         <Bell aria-hidden="true" className="h-4 w-4" />
         {badgeText !== null && (
@@ -172,7 +172,7 @@ export default function HeaderNotifications({ onSelectTicket }: HeaderNotificati
                       <button
                         type="button"
                         onClick={() => selectTicket(ticket)}
-                        className="w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-orange-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         aria-label={`Ouvrir les détails du ticket ${ticket.reference}`}
                       >
                         <span className="block truncate text-xs font-medium text-gray-100">{ticket.reference} · {ticket.ticketTitle}</span>

@@ -4,6 +4,7 @@ import { lazy, type ComponentType } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainLayout } from '../components/layout/MainLayout';
+import { ThemeProvider } from '../contexts/ThemeProvider';
 
 const { useAuthMock } = vi.hoisted(() => ({
   useAuthMock: vi.fn(),
@@ -25,6 +26,10 @@ vi.mock('../components/layout/GridCanvas', () => ({
   GridCanvas: () => null,
 }));
 
+vi.mock('../components/common/ParticleField', () => ({
+  ParticleField: () => null,
+}));
+
 describe('MainLayout navigation', () => {
   beforeEach(() => {
     window.innerWidth = 1280;
@@ -33,6 +38,70 @@ describe('MainLayout navigation', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    Reflect.deleteProperty(document, 'startViewTransition');
+    window.localStorage.removeItem('smart-tickets-theme');
+    delete document.documentElement.dataset.theme;
+    document.documentElement.classList.remove('dark');
+    document.documentElement.style.removeProperty('color-scheme');
+    document.documentElement.style.removeProperty('--theme-origin-x');
+    document.documentElement.style.removeProperty('--theme-origin-y');
+    document.documentElement.style.removeProperty('--theme-reveal-radius');
+  });
+
+  it('switches the theme with an accessible icon button and persists the selection', async () => {
+    const user = userEvent.setup();
+    const startViewTransition = vi.fn((update: () => void) => {
+      update();
+      return { ready: Promise.resolve() };
+    });
+
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: startViewTransition,
+    });
+
+    const application = (
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/predictif/dashboard']}>
+          <Routes>
+            <Route element={<MainLayout />}>
+              <Route path="/predictif/dashboard" element={<p>Dashboard</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+    const view = render(application);
+
+    const themeButton = screen.getByRole('button', { name: 'Activer le mode clair' });
+    vi.spyOn(themeButton, 'getBoundingClientRect').mockReturnValue({
+      left: 30,
+      top: 40,
+      width: 36,
+      height: 36,
+      right: 66,
+      bottom: 76,
+      x: 30,
+      y: 40,
+      toJSON: () => ({}),
+    } as DOMRect);
+    expect(themeButton).toHaveAttribute('aria-pressed', 'false');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    await user.click(themeButton);
+
+    expect(startViewTransition).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.style.getPropertyValue('--theme-origin-x')).toBe('48px');
+    expect(document.documentElement.style.getPropertyValue('--theme-origin-y')).toBe('58px');
+    expect(screen.getByRole('button', { name: 'Activer le mode sombre' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(window.localStorage.getItem('smart-tickets-theme')).toBe('light');
+
+    view.unmount();
+    render(application);
+
+    expect(screen.getByRole('button', { name: 'Activer le mode sombre' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.documentElement.dataset.theme).toBe('light');
   });
 
   it('shows Microsoft linking only for an unlinked local account', () => {
@@ -117,7 +186,10 @@ describe('MainLayout navigation', () => {
     expect(activeLink).toHaveAttribute('aria-expanded', 'true');
     const refreshButton = screen.getByRole('button', { name: 'Actualiser la page' });
     expect(refreshButton).toBeInTheDocument();
-    expect(refreshButton.querySelector('svg')).toHaveClass('group-hover:rotate-180', 'group-hover:text-primary');
+    expect(refreshButton.querySelector('svg')).toHaveClass('group-hover:rotate-[360deg]', 'group-hover:text-primary');
+    expect(refreshButton).toHaveClass('header-tool-button');
+    expect(screen.getByRole('button', { name: 'Activer le mode clair' })).toHaveClass('header-tool-button');
+    expect(screen.getByRole('button', { name: 'Alertes critiques' })).toHaveClass('header-tool-button');
     expect(activeLink).not.toHaveClass('bg-white/5', 'backdrop-blur-md');
     expect(screen.getByTestId('sidebar-selection-indicator')).toHaveStyle({ transform: 'translateY(0px)' });
     expect(activeLink.className).not.toContain('border');

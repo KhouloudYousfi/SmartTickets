@@ -304,11 +304,33 @@ public class PredictionsController : ControllerBase
 
     [HttpGet("sla-dashboard")]
     [ProducesResponseType(typeof(SlaPredictionDashboardResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status410Gone)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<SlaPredictionDashboardResponse>> GetSlaDashboard(
         [FromQuery] SlaRiskTicketQuery? query = null,
         CancellationToken ct = default)
     {
-        return Ok(await _slaPredictionDashboardService.GetAsync(query, ct).ConfigureAwait(false));
+        try
+        {
+            return Ok(await _slaPredictionDashboardService.GetAsync(query, ct).ConfigureAwait(false));
+        }
+        catch (DashboardRunUnavailableException exception)
+        {
+            return StatusCode(StatusCodes.Status410Gone, new
+            {
+                error = "DashboardRunUnavailable",
+                message = exception.Message
+            });
+        }
+        catch (SlaDashboardModelGenerationChangedException exception)
+        {
+            _logger.LogWarning(exception, "La génération SLA a changé pendant la création du dashboard.");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                error = "DashboardModelGenerationChanged",
+                message = exception.Message
+            });
+        }
     }
 
     [HttpGet("critical-priority-notifications")]

@@ -9,7 +9,7 @@ import { predictionsApi } from '../../api/predictionsApi';
 import { apiErrorMessage } from '../../api/apiErrorMessage';
 import type {
   ModelTrainingSummaryDTO, PredictiveSatisfactionTicketDTO,
-  PredictiveSlaTicketDTO, RankingResponse,
+  PredictiveSlaTicketDTO, RankingResponse, UnrankedTicketResponse,
 } from '../../types/predictions';
 import { donutSelectionPlugin, sharedDonutOptions } from '../../components/analytics/chartPlugins';
 import SectionHeading from '../../components/analytics/SectionHeading';
@@ -174,7 +174,7 @@ function SatisfactionTable({ items }: { items: PredictiveSatisfactionTicketDTO[]
   </>;
 }
 
-function TopsisTable({ items }: { items: RankingResponse[] }) {
+function TopsisTable({ items, unrankedItems }: { items: RankingResponse[]; unrankedItems: UnrankedTicketResponse[] }) {
   const [selected, setSelected] = useState<RankingResponse | null>(null);
   return <>
     <TicketTable
@@ -191,6 +191,20 @@ function TopsisTable({ items }: { items: RankingResponse[] }) {
       Number.isFinite(item.closenessCoefficient) && item.closenessCoefficient >= 0 && item.closenessCoefficient <= 1 ? `${(item.closenessCoefficient * 100).toFixed(1)}%` : 'N/A',
     ])}
     />
+    {unrankedItems.length > 0 && <TicketTable
+      title="Tickets non classés — durée estimée indisponible"
+      empty="Aucun ticket non classé pour ce motif."
+      headers={['Ticket', 'Client', 'Priorité', 'Motif']}
+      rowLabels={unrankedItems.map((item) => item.titreTicket || `#${item.ticketId}`)}
+      onRowSelect={() => undefined}
+      note="Ces tickets restent visibles, sans rang ni score TOPSIS."
+      items={unrankedItems.map((item) => [
+        `${item.reference || `#${item.ticketId}`} · ${item.titreTicket || 'Ticket sans titre'}`,
+        item.nomClient || 'N/A',
+        formatPriorityLabel(item.priorite),
+        item.reason,
+      ])}
+    />}
     {selected && <TicketDetailsOverlay
       ariaLabel="Détails du ticket priorisé"
       kicker="SmartTickets · Reçu de priorisation"
@@ -360,7 +374,7 @@ export default function DashboardPredictif() {
       <SectionHeading id="predictive-tickets-title" title="Tickets à examiner" />
       <SlaTable items={dashboard.topSlaTickets} />
       <SatisfactionTable items={dashboard.topSatisfactionTickets} />
-      <TopsisTable items={dashboard.topPrioritaires} />
+      <TopsisTable items={dashboard.topPrioritaires} unrankedItems={dashboard.topPrioritairesNonClasses ?? []} />
     </section>
     <Reveal>
       <section id="predictive-models" aria-labelledby="predictive-models-title" className={`${cardClass} scroll-mt-24`}>

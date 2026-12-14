@@ -73,7 +73,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
             return WithRiskPage(cachedRun.Response, cachedRun.Predictions, normalizedQuery);
         }
-        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
 
         var tickets = await _db.Tickets
             .AsNoTracking()
@@ -187,7 +187,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             .ToArray();
         var completeMonthGroups = validHistoricalActuals
             .Where(item => item.Date.HasValue && item.Date.Value < currentMonthStart)
-            .GroupBy(item => new DateOnly(item.Date!.Value.Year, item.Date.Value.Month, 1))
+            .GroupBy(item => ReportPeriodHelper.ResolveTunisMonth(item.Date!.Value))
             .OrderBy(group => group.Key)
             .ToArray();
         var monthlyForecast = MonthlyForecastCalculator.ForecastNextTwoMonths(
@@ -197,7 +197,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
                     group.Average(item => (double)item.Note),
                     group.Count()))
                 .ToArray(),
-            DateOnly.FromDateTime(currentMonthStart),
+            ReportPeriodHelper.ResolveTunisMonth(currentMonthStart),
             1d,
             5d,
             MonthlyForecastMethod.MovingAverage3,
@@ -250,12 +250,13 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             {
                 new SatisfactionTrendPoint
                 {
-                    Period = currentMonthStart.AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    Period = ReportPeriodHelper.ResolveTunisMonth(
+                        ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1)).ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     ActualSatisfaction = recentHistoricalAverage
                 },
                 new SatisfactionTrendPoint
                 {
-                    Period = currentMonthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    Period = ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     AveragePredictedSatisfaction = currentWindow.Count == 0 ? null : currentWindow.Average(item => (double)item.Prediction.NotePredite)
                 }
             },
@@ -271,7 +272,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
                 ? null
                 : new SatisfactionPartialMonthObservationDto
                 {
-                    Month = currentMonthStart.ToString("yyyy-MM"),
+                    Month = ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"),
                     IsAvailable = currentMonthActuals.Length > 0,
                     UnavailableReason = currentMonthActuals.Length > 0
                         ? null
@@ -632,7 +633,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         DateTime currentMonthStart)
     {
         var points = historicalWindow
-            .GroupBy(item => new DateTime(item.Date!.Value.Year, item.Date.Value.Month, 1, 0, 0, 0, DateTimeKind.Utc))
+            .GroupBy(item => ReportPeriodHelper.ResolveTunisMonth(item.Date!.Value))
             .OrderBy(group => group.Key)
             .Select(group => new SatisfactionHistoryPoint
             {
@@ -645,7 +646,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
         if (currentWindow.Count > 0)
         {
-            var currentPeriod = currentMonthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            var currentPeriod = ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM", CultureInfo.InvariantCulture);
             var currentPointIndex = points.FindIndex(point => point.Period == currentPeriod);
             var currentPoint = new SatisfactionHistoryPoint
             {
@@ -669,8 +670,12 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         DateTime now,
         CancellationToken cancellationToken)
     {
-        var recentPeriodStart = currentMonthStart.AddMonths(-SatisfactionBusinessRules.ClientTrendPeriodMonths);
-        var previousPeriodStart = recentPeriodStart.AddMonths(-SatisfactionBusinessRules.ClientTrendPeriodMonths);
+        var recentPeriodStart = ReportPeriodHelper.AddTunisMonthsUtc(
+            currentMonthStart,
+            -SatisfactionBusinessRules.ClientTrendPeriodMonths);
+        var previousPeriodStart = ReportPeriodHelper.AddTunisMonthsUtc(
+            currentMonthStart,
+            -SatisfactionBusinessRules.ClientTrendPeriodMonths * 2);
         var minimumNotesPerPeriod = SatisfactionBusinessRules.MinimumClientTrendNotesPerPeriod;
 
         var clientRows = await _db.Tickets
@@ -712,8 +717,8 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
         return new SatisfactionClientTrendAnalysis
         {
-            PreviousPeriodStart = previousPeriodStart.ToString("yyyy-MM", CultureInfo.InvariantCulture),
-            RecentPeriodStart = recentPeriodStart.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            PreviousPeriodStart = ReportPeriodHelper.ResolveTunisMonth(previousPeriodStart).ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            RecentPeriodStart = ReportPeriodHelper.ResolveTunisMonth(recentPeriodStart).ToString("yyyy-MM", CultureInfo.InvariantCulture),
             PeriodMonths = SatisfactionBusinessRules.ClientTrendPeriodMonths,
             MinimumNotesPerPeriod = minimumNotesPerPeriod,
             Clients = clientRows
@@ -737,7 +742,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
     {
         var monthlyAverages = historicalWindow
             .Where(item => item.Note is >= 1 and <= 5)
-            .GroupBy(item => new DateTime(item.Date!.Value.Year, item.Date.Value.Month, 1, 0, 0, 0, DateTimeKind.Utc))
+            .GroupBy(item => ReportPeriodHelper.ResolveTunisMonth(item.Date!.Value))
             .OrderBy(group => group.Key)
             .TakeLast(3)
             .Select(group => group.Average(item => (double)item.Note))

@@ -45,6 +45,7 @@ public class DashboardPredictifDTO
     /// Top 5 tickets prioritaires (classement TOPSIS MCDM).
     /// </summary>
     public List<RankingResponse> TopPrioritaires { get; set; } = new();
+    public List<UnrankedTicketResponse> TopPrioritairesNonClasses { get; set; } = new();
 
     /// <summary>
     /// Metriques des modeles ML.

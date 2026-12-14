@@ -36,7 +36,7 @@ public sealed class SlaRiskTrendService : ISlaRiskTrendService
     public async Task<SlaRiskTrendResponse> GetAsync(CancellationToken cancellationToken = default)
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
-        var currentMonthStart = StartOfUtcMonth(now);
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
 
         var currentTickets = await _db.Tickets
             .AsNoTracking()
@@ -117,7 +117,7 @@ public sealed class SlaRiskTrendService : ISlaRiskTrendService
             .ConfigureAwait(false);
 
         var historicalPoints = historicalRows
-            .GroupBy(row => StartOfUtcMonth(row.DateFermeture!.Value))
+            .GroupBy(row => ReportPeriodHelper.ResolveTunisMonth(row.DateFermeture!.Value))
             .OrderBy(group => group.Key)
             .Select(group =>
             {
@@ -139,7 +139,7 @@ public sealed class SlaRiskTrendService : ISlaRiskTrendService
 
         var currentPoint = new SlaRiskTrendPoint
         {
-            Period = $"{currentMonthStart:yyyy-MM}",
+            Period = ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"),
             DataType = "CurrentPredicted",
             BreachCount = currentBreachCount,
             TotalCount = currentSucceeded,
@@ -161,7 +161,7 @@ public sealed class SlaRiskTrendService : ISlaRiskTrendService
 
         return new SlaRiskTrendResponse
         {
-            CurrentMonth = $"{currentMonthStart:yyyy-MM}",
+            CurrentMonth = ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"),
             Points = historicalPoints,
             CurrentRisk = currentRisk,
             RecentHistoricalAverage = recentAverage,
@@ -178,9 +178,6 @@ public sealed class SlaRiskTrendService : ISlaRiskTrendService
                 currentUnavailable)
         };
     }
-
-    private static DateTime StartOfUtcMonth(DateTime value) =>
-        new(value.Year, value.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private static string BuildTrend(double? delta) =>
         delta is null ? "InsufficientData" : delta.Value > 0 ? "Up" : delta.Value < 0 ? "Down" : "Stable";

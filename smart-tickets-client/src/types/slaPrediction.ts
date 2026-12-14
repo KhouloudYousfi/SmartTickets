@@ -4,6 +4,7 @@ export type SlaRiskDataType = 'HistoricalActual' | 'CurrentPredicted';
 export type SlaTrend = 'Up' | 'Down' | 'Stable' | 'InsufficientData';
 
 export interface SlaPredictionDashboardResponse {
+  dashboardRunId?: string | null;
   totalEligible: number;
   successfulPredictions: number;
   failedPredictions: number;
@@ -131,6 +132,7 @@ export interface SlaRiskTicketItem {
 }
 
 export interface SlaRiskTicketQuery {
+  dashboardRunId?: string;
   page: number;
   overduePage: number;
   pageSize: number;

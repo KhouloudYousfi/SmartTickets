@@ -5,14 +5,15 @@ const isMicrosoftLoginRequested =
 const clientId = import.meta.env.VITE_AZURE_CLIENT_ID?.trim() ?? '';
 const tenantId = import.meta.env.VITE_AZURE_TENANT_ID?.trim() ?? '';
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const hasValidMicrosoftConfiguration =
+  guidPattern.test(clientId) && guidPattern.test(tenantId);
 
-if (isMicrosoftLoginRequested && (!guidPattern.test(clientId) || !guidPattern.test(tenantId))) {
-  throw new Error(
-    'Microsoft Login is enabled but VITE_AZURE_CLIENT_ID or VITE_AZURE_TENANT_ID is missing or invalid.',
-  );
+if (isMicrosoftLoginRequested && !hasValidMicrosoftConfiguration) {
+  console.warn('Microsoft SSO configuration is missing or invalid; Microsoft login is disabled.');
 }
 
-export const isMicrosoftLoginEnabled = isMicrosoftLoginRequested;
+export const isMicrosoftLoginEnabled =
+  isMicrosoftLoginRequested && hasValidMicrosoftConfiguration;
 export const msalInstance = isMicrosoftLoginEnabled
   ? new PublicClientApplication({
       auth: {

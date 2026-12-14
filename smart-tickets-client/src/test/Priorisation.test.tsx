@@ -57,6 +57,7 @@ describe('Priorisation', () => {
     });
     vi.mocked(predictionsApi.getRanking).mockResolvedValue({
       rankings,
+      unrankedTickets: [],
       totalPopulation: rankings.length,
       eligibleForRanking: rankings.length,
       excludedCount: 0,
@@ -65,6 +66,7 @@ describe('Priorisation', () => {
         satisfactionUnavailable: 0,
         invalidSlaProbability: 0,
         invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 0,
       },
     });
   });
@@ -80,6 +82,7 @@ describe('Priorisation', () => {
   it('shows the four ranking KPIs with the complete decision-focused table', async () => {
     vi.mocked(predictionsApi.getRanking).mockResolvedValue({
       rankings: rankings.slice(0, 100),
+      unrankedTickets: [],
       totalPopulation: 120,
       eligibleForRanking: 100,
       excludedCount: 20,
@@ -88,6 +91,7 @@ describe('Priorisation', () => {
         satisfactionUnavailable: 0,
         invalidSlaProbability: 0,
         invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 0,
       },
     });
 
@@ -124,6 +128,7 @@ describe('Priorisation', () => {
   it('shows an empty eligible population without rendering zero as a ranking score', async () => {
     vi.mocked(predictionsApi.getRanking).mockResolvedValue({
       rankings: [],
+      unrankedTickets: [],
       totalPopulation: 3,
       eligibleForRanking: 0,
       excludedCount: 3,
@@ -132,6 +137,7 @@ describe('Priorisation', () => {
         satisfactionUnavailable: 0,
         invalidSlaProbability: 0,
         invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 0,
       },
     });
 
@@ -212,6 +218,7 @@ describe('Priorisation', () => {
     };
     vi.mocked(predictionsApi.getRanking).mockResolvedValue({
       rankings: [unavailable],
+      unrankedTickets: [],
       totalPopulation: 1,
       eligibleForRanking: 1,
       excludedCount: 0,
@@ -220,6 +227,7 @@ describe('Priorisation', () => {
         satisfactionUnavailable: 0,
         invalidSlaProbability: 0,
         invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 0,
       },
     });
 
@@ -227,7 +235,7 @@ describe('Priorisation', () => {
     const table = await screen.findByRole('table');
     const row = within(table).getByText('Ticket 1').closest('tr');
     if (!row) throw new Error('Ticket row is missing from the ranking table.');
-    expect(within(row).getByText('Non disponible')).toBeInTheDocument();
+    expect(within(row).getByText('0 min')).toBeInTheDocument();
     expect(within(row).getAllByText('N/A')).toHaveLength(2);
 
     fireEvent.click(row.children[2]!);
@@ -238,6 +246,7 @@ describe('Priorisation', () => {
     expect(within(dialog).getByText('Client').parentElement).toHaveTextContent('Client 0');
     expect(within(dialog).getByText('Agent responsable').parentElement).toHaveTextContent('Amina Ben Ali');
     expect(within(dialog).getByText('Temps écoulé depuis la création').parentElement).toHaveTextContent('12 h');
+    expect(within(dialog).getByText('Temps d’intervention estimé').parentElement).toHaveTextContent('0 min');
     expect(within(dialog).getByText('Catégorie').parentElement).toHaveTextContent('Support');
     expect(within(dialog).getByText('Secteur').parentElement).toHaveTextContent('IT');
     expect(within(dialog).getByText('Risque SLA estimé').parentElement).toHaveTextContent('N/A');
@@ -289,6 +298,7 @@ describe('Priorisation', () => {
     const overdue: RankingResponse = { ...rankings[0], slaAlreadyOverdue: true };
     vi.mocked(predictionsApi.getRanking).mockResolvedValue({
       rankings: [overdue],
+      unrankedTickets: [],
       totalPopulation: 1,
       eligibleForRanking: 1,
       excludedCount: 0,
@@ -297,6 +307,7 @@ describe('Priorisation', () => {
         satisfactionUnavailable: 0,
         invalidSlaProbability: 0,
         invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 0,
       },
     });
 
@@ -310,6 +321,42 @@ describe('Priorisation', () => {
     await user.click(within(row).getByRole('button', { name: 'Ouvrir les détails du ticket ST-1' }));
     expect(screen.getByRole('dialog', { name: 'Détails du ticket priorisé' }))
       .toHaveTextContent('Échéance dépassée; retard réel non établi');
+  });
+
+  it('shows missing-duration tickets separately without a rank or TOPSIS score', async () => {
+    vi.mocked(predictionsApi.getRanking).mockResolvedValue({
+      rankings: [rankings[0]],
+      totalPopulation: 2,
+      eligibleForRanking: 1,
+      excludedCount: 1,
+      exclusionReasons: {
+        slaUnavailable: 0,
+        satisfactionUnavailable: 0,
+        invalidSlaProbability: 0,
+        invalidSatisfactionScore: 0,
+        estimatedDurationUnavailable: 1,
+      },
+      unrankedTickets: [{
+        ticketId: 900,
+        reference: 'ST-900',
+        titreTicket: 'Durée inconnue',
+        nomClient: 'Client X',
+        priorite: 'High',
+        reason: 'Durée estimée indisponible',
+      }],
+    });
+
+    renderPriorisation();
+
+    const section = (await screen.findByRole('heading', { name: 'Tickets non classés' })).closest('section');
+    expect(section).not.toBeNull();
+    expect(section).toHaveTextContent('Durée estimée indisponible');
+    expect(section).toHaveTextContent('Durée inconnue');
+    const table = within(section as HTMLElement).getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Motif' })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Rang' })).not.toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Score TOPSIS' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('durée estimée indisponible : 1');
   });
 
   it('opens the details overlay for an alert ticket that is not in the TOPSIS ranking', async () => {

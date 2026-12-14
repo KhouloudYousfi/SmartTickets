@@ -207,7 +207,7 @@ function PrintTable({ report, id }: { report: ReportResponse; id: string }) {
       ['Population évaluée', formatFrenchNumber(report.topsis.totalPopulation)],
       ['Éligibles TOPSIS', formatFrenchNumber(report.topsis.eligibleForRanking)],
       ['Exclus', formatFrenchNumber(report.topsis.excludedCount)],
-      ...(report.topsis.exclusions.estimatedDurationUnavailable != null && report.topsis.exclusions.estimatedDurationUnavailable > 0
+      ...(report.topsis.exclusions.estimatedDurationUnavailable > 0
         ? [['Durée estimée indisponible', formatFrenchNumber(report.topsis.exclusions.estimatedDurationUnavailable)] as [string, string]]
         : []),
     ]} />
@@ -216,7 +216,7 @@ function PrintTable({ report, id }: { report: ReportResponse; id: string }) {
       : <table className="mt-4 w-full text-left text-xs"><thead><tr><th>Rang</th><th>Ticket</th><th>Priorité</th><th>Score</th></tr></thead><tbody>{report.topsis.rankings.map((item) => <tr key={item.ticketId}><td>{item.rank}</td><td>#{item.ticketId} · {item.title}</td><td>{item.priority}</td><td>{formatFrenchTopsisScore(item.proximityCoefficient)}</td></tr>)}</tbody></table>}
     {report.topsis.unrankedTickets.length > 0 && <div className="report-callout mt-4">
       <strong>Tickets non classés</strong>
-      <p>Aucun rang ni score TOPSIS n’est fourni pour ces tickets. Les motifs détaillés ne sont pas disponibles.</p>
+      <p>La durée estimée étant indisponible, aucun rang ni score TOPSIS n’est attribué à ces tickets.</p>
       <table className="mt-2 w-full text-left text-xs"><thead><tr><th>Ticket</th><th>Client</th><th>Priorité</th><th>Motif</th></tr></thead><tbody>{report.topsis.unrankedTickets.map((item) => <tr key={item.ticketId}><td>#{item.ticketId} · {item.title}</td><td>{item.client}</td><td>{item.priority}</td><td>{item.reason}</td></tr>)}</tbody></table>
     </div>}
   </>;
@@ -240,8 +240,10 @@ function sectionAvailabilityMessage(status?: string) {
   return null;
 }
 
-function ReportDataSummary({ id, report }: { id: string; report: ReportResponse }) {
-  const unavailable = <p className="report-callout"><strong>Données non disponibles</strong><span> Aucune valeur n’est calculée ou substituée pour cette section.</span></p>;
+function ReportDataSummary({ id, report, hasCharts }: { id: string; report: ReportResponse; hasCharts: boolean }) {
+  const unavailable = hasCharts
+    ? null
+    : <p className="report-callout"><strong>Données non disponibles</strong><span> Aucune valeur n’est calculée ou substituée pour cette section.</span></p>;
   if (id === 'executive-summary') {
     if (report.kpis.totalTickets === 0) return unavailable;
     const closure = report.kpis.items.find((item) => item.key === 'ClosureRate');
@@ -258,13 +260,14 @@ function ReportDataSummary({ id, report }: { id: string; report: ReportResponse 
     const missing = Math.max(0, report.satisfaction.real.population - report.satisfaction.real.noteCount);
     return <div className="report-callout"><strong>OBSERVÉ · Notes enregistrées</strong><p>{formatFrenchNumber(report.satisfaction.real.noteCount)} notes valides sur {formatFrenchNumber(report.satisfaction.real.population)} tickets clôturés éligibles · {formatFrenchNumber(missing)} sans note · couverture {report.satisfaction.real.coverage == null ? '—' : formatFrenchPercent(report.satisfaction.real.coverage)}. Source : Ticket.Note (notes valides de 1 à 5).</p>{report.satisfaction.real.distribution.length > 0 && <p>{report.satisfaction.real.distribution.map((item) => `${item.note}/5 : ${formatFrenchNumber(item.count)}`).join(' · ')}</p>}<p>La provenance de ces valeurs comme avis clients authentiques n’est pas vérifiée; leur représentativité de l’ensemble des tickets clôturés n’est pas établie.</p></div>;
   }
-  if (id === 'predicted-satisfaction') return <div className="report-callout"><strong>PRÉDICTION · Satisfaction actuelle</strong><p>{formatFrenchNumber(report.predictiveSatisfaction.predictionsSucceeded)} prédictions réussies sur {formatFrenchNumber(report.predictiveSatisfaction.populationEligible)} tickets éligibles · {formatFrenchNumber(report.predictiveSatisfaction.predictionsFailed)} échecs · couverture {report.predictiveSatisfaction.coverage == null ? '—' : formatFrenchPercent(report.predictiveSatisfaction.coverage)} · référence : {report.predictiveSatisfaction.predictiveAsOf ? formatReportDateTime(report.predictiveSatisfaction.predictiveAsOf, report.metadata.timeZone) : 'non fournie'}.</p><p>Les scores prédits ne sont pas des notes enregistrées par les clients; l’éligibilité est indépendante de celle du SLA.</p></div>;
+  if (id === 'predicted-satisfaction') return <div className="report-callout"><strong>PRÉDICTION · Satisfaction actuelle</strong>{report.predictiveSatisfaction.predictionsSucceeded === 0 && <p>{formatFrenchNumber(report.predictiveSatisfaction.predictionsSucceeded)} prédiction réussie sur {formatFrenchNumber(report.predictiveSatisfaction.populationEligible)} tickets éligibles · {formatFrenchNumber(report.predictiveSatisfaction.predictionsFailed)} échecs · couverture {report.predictiveSatisfaction.coverage == null ? '—' : formatFrenchPercent(report.predictiveSatisfaction.coverage)}.</p>}<p>Référence prédictive : {report.predictiveSatisfaction.predictiveAsOf ? formatReportDateTime(report.predictiveSatisfaction.predictiveAsOf, report.metadata.timeZone) : 'non fournie'}. Les scores prédits ne sont pas des notes enregistrées par les clients; l’éligibilité est indépendante de celle du SLA.</p></div>;
   if (id === 'workload') {
+    const agents = report.workload.agents.length;
     const active = report.workload.agents.reduce((sum, item) => sum + item.activeTickets, 0);
     const closed = report.workload.agents.reduce((sum, item) => sum + item.closedTickets, 0);
-    return <div className="report-callout"><strong>OBSERVÉ · Volumes par agent</strong><p>{formatFrenchNumber(active)} tickets actifs du périmètre filtré; {formatFrenchNumber(closed)} tickets clôturés dans la cohorte de création filtrée. Ces populations sont affichées séparément, sans total ni part combinés.</p></div>;
+    return <div className="report-callout"><strong>OBSERVÉ · Volumes par agent</strong><p>{formatFrenchNumber(agents)} {agents === 1 ? 'agent en scope' : 'agents en scope'} · {formatFrenchNumber(active)} tickets actifs du périmètre filtré; {formatFrenchNumber(closed)} tickets clôturés dans la cohorte de création filtrée. Ces populations sont affichées séparément, sans total ni part combinés.</p></div>;
   }
-  if (id === 'topsis') return report.topsis.rankings.length === 0 ? <div className="report-callout"><strong>Classement TOPSIS</strong><p>Aucun ticket éligible.</p></div> : <div className="report-callout"><strong>Classement TOPSIS</strong><p>Top {formatFrenchNumber(Math.min(10, report.topsis.rankings.length))} affiché sur {formatFrenchNumber(report.topsis.eligibleForRanking)} ticket(s) classé(s).</p><p>Le classement aide à identifier les tickets à examiner, sans établir une cause.</p></div>;
+  if (id === 'topsis') return report.topsis.rankings.length === 0 ? <div className="report-callout"><strong>Classement TOPSIS</strong><p>Aucun classement n’est présenté.</p></div> : <div className="report-callout"><strong>Classement TOPSIS</strong><p>Tickets classés présentés : {formatFrenchNumber(report.topsis.rankings.length)}.</p><p>Le classement aide à identifier les tickets à examiner, sans établir une cause.</p></div>;
   return null;
 }
 
@@ -292,7 +295,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
       <div className="report-cover-content">
         <p className="report-eyebrow">ITANIS</p>
         <p className="report-cover-company">I T A n y S o l u t i o n .</p>
-        <h1><img className="report-cover-wordmark" src="/logo_smart_tickets.png" alt="SMART TICKETS" /></h1>
+        <h1><img className="report-cover-wordmark" src="/smart-tickets-logo-fond-sombre.png" alt="SMART TICKETS" /></h1>
         <h2>Rapport Décisionnel Intelligent</h2>
         <p className="report-cover-subtitle">Performance HelpDesk, analyse prédictive et aide à la décision</p>
         <div className="report-cover-rule" />
@@ -300,7 +303,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
       </div>
     </section>
     <section className="report-toc">
-      <p className="report-eyebrow"><img className="report-toc-wordmark" src="/logo_smart_tickets.png" alt="SMART TICKETS" /></p><h1>Sommaire</h1>
+      <p className="report-eyebrow"><img className="report-toc-wordmark" src="/smart-tickets-logo-fond-clair.png" alt="SMART TICKETS" /></p><h1>Sommaire</h1>
       <ol>{sections.map(([id, title], index) => <li key={id}><a href={`#report-section-${id}`}><span>{String(index + 1).padStart(2, '0')}</span><strong>{title}</strong></a></li>)}</ol>
     </section>
     <div className="report-interior">
@@ -320,7 +323,7 @@ export function ReportPrintView({ report, chartNarratives }: { report: ReportRes
           <h2><span>{String(index + 1).padStart(2, '0')}</span>{title}</h2>
           <div className="report-narrative">{paragraphs.map((paragraph, paragraphIndex) => <p key={`${id}-${paragraphIndex}`}>{paragraph}</p>)}</div>
           {sectionAvailabilityMessage(sectionStatus) && <p role="status" className="report-callout"><strong>Disponibilité des données :</strong> {sectionAvailabilityMessage(sectionStatus)}</p>}
-          {sectionCharts.length === 0 && <ReportDataSummary id={id} report={report} />}
+          <ReportDataSummary id={id} report={report} hasCharts={sectionCharts.length > 0} />
           {id === 'predicted-satisfaction' && sectionCharts.length > 0 && report.predictiveSatisfaction.predictionsSucceeded === 0 && <p role="status" className="report-callout">Aucune prédiction de satisfaction réussie n’est disponible pour cette population.</p>}
           {id === 'predicted-satisfaction' && report.predictiveSatisfaction.predictionsSucceeded > 0 && <PrintMetricGrid items={buildPredictedSatisfactionMetricItems(report.predictiveSatisfaction)} />}
           {id === 'executive-summary' && <div className="report-alert-panel">

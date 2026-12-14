@@ -27,7 +27,7 @@ function scoreOf(ticket: RankingResponse): number | null {
 }
 
 function durationLabel(minutes: number): string {
-  return Number.isFinite(minutes) && minutes > 0 ? `${Math.round(minutes)} min` : 'Non disponible';
+  return Number.isFinite(minutes) && minutes >= 0 ? `${Math.round(minutes)} min` : 'Non disponible';
 }
 
 function elapsedDurationLabel(minutes: number | null | undefined): string {
@@ -235,7 +235,8 @@ export default function Priorisation() {
           {' '}Motifs principaux — prédiction SLA non exploitable : {summary.exclusionReasons.slaUnavailable.toLocaleString()} ·
           {' '}prédiction Satisfaction indisponible : {summary.exclusionReasons.satisfactionUnavailable.toLocaleString()} ·
           {' '}probabilité SLA invalide : {summary.exclusionReasons.invalidSlaProbability.toLocaleString()} ·
-          {' '}score de satisfaction invalide : {summary.exclusionReasons.invalidSatisfactionScore.toLocaleString()}.
+          {' '}score de satisfaction invalide : {summary.exclusionReasons.invalidSatisfactionScore.toLocaleString()} ·
+          {' '}durée estimée indisponible : {summary.exclusionReasons.estimatedDurationUnavailable.toLocaleString()}.
         </p>
       )}
       <section id="priorisation-ranking" aria-labelledby="priorisation-ranking-title" className="scroll-mt-24 flex flex-col gap-4">
@@ -446,6 +447,40 @@ export default function Priorisation() {
         )}
       </div>
       </section>
+
+      {summary && summary.unrankedTickets.length > 0 && (
+        <section aria-labelledby="priorisation-unranked-title" className="scroll-mt-24 flex flex-col gap-4">
+          <SectionHeading id="priorisation-unranked-title" title="Tickets non classés" />
+          <p className="text-sm text-gray-400">
+            Ces tickets restent visibles, mais ne reçoivent ni rang ni score TOPSIS car leur durée estimée est indisponible.
+          </p>
+          <div className="glass-panel overflow-x-auto p-4">
+            <table className="w-full min-w-[640px] text-left text-sm text-gray-300">
+              <thead className="border-b border-white/5 text-xs uppercase tracking-wider text-gray-400">
+                <tr>
+                  <th className="px-3 py-3">Ticket</th>
+                  <th className="px-3 py-3">Client</th>
+                  <th className="px-3 py-3">Priorité</th>
+                  <th className="px-3 py-3">Motif</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {summary.unrankedTickets.map((ticket) => (
+                  <tr key={ticket.ticketId}>
+                    <td className="px-3 py-3">
+                      <span className="font-semibold text-white">{ticket.titreTicket || 'Ticket sans titre'}</span>
+                      <span className="block text-xs text-gray-500">{ticket.reference || `#${ticket.ticketId}`}</span>
+                    </td>
+                    <td className="px-3 py-3 text-gray-400">{ticket.nomClient || 'Non renseigné'}</td>
+                    <td className="px-3 py-3">{formatPriorityLabel(ticket.priorite)}</td>
+                    <td className="px-3 py-3 text-primary">{ticket.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {selected && (
         <TicketDetailsOverlay

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Caching.Memory;
 using Moq;
 using SmartTickets.Core.DTOs.SlaPrediction;
 using SmartTickets.Core.Entities;
@@ -12,11 +13,237 @@ using SmartTickets.ML.Features;
 using SmartTickets.ML.Interfaces;
 using SmartTickets.ML.Configuration;
 using SmartTickets.ML.Training.Evaluation;
+using SmartTickets.Tests.Report;
 
 namespace SmartTickets.Tests;
 
 public sealed class SlaPredictionDashboardServiceTests
 {
+    [Fact]
+    public async Task Pagination_ReusesOneSnapshotAndRefreshCreatesANewRun()
+    {
+        await using var db = CreateDatabase();
+        var asOf = DateTimeOffset.UtcNow;
+        var client = new Companies
+        {
+            Id = 1,
+            RaisonSociale = "Client",
+            MaxHeuresTraitementTicket = 1m
+        };
+        db.Companies.Add(client);
+        var firstOverdue = Ticket(1, TicketStatus.Ouvert);
+        firstOverdue.DateCreation = asOf.UtcDateTime.AddHours(-2);
+        var secondOverdue = Ticket(2, TicketStatus.Ouvert);
+        secondOverdue.DateCreation = asOf.UtcDateTime.AddHours(-3);
+        var firstRisk = Ticket(3, TicketStatus.Ouvert);
+        firstRisk.DateCreation = asOf.UtcDateTime.AddHours(-1);
+        var secondRisk = Ticket(4, TicketStatus.Ouvert);
+        secondRisk.DateCreation = asOf.UtcDateTime.AddHours(-1).AddMinutes(-1);
+        var thirdRisk = Ticket(5, TicketStatus.Ouvert);
+        thirdRisk.DateCreation = asOf.UtcDateTime.AddHours(-1).AddMinutes(-2);
+        db.Tickets.AddRange(firstOverdue, secondOverdue, firstRisk, secondRisk, thirdRisk);
+        await db.SaveChangesAsync();
+
+        var predictionService = new Mock<ISlaPredictionService>();
+        predictionService
+            .Setup(service => service.PredictAtAsync(
+                It.IsAny<Ticket>(),
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Ticket ticket, DateTime _, CancellationToken __) =>
+                ticket.Id <= 2
+                    ? new SlaPredictionResponse
+                    {
+                        StatutPrediction = SlaPredictionStatuses.AlreadyOverdue,
+                        ModelGenerationId = "sla-generation-1"
+                    }
+                    : new SlaPredictionResponse
+                    {
+                        StatutPrediction = SlaPredictionStatuses.FutureBreachRisk,
+                        ProbabiliteDepassement = 1f - (ticket.Id - 2) / 10f,
+                        NiveauRisque = NiveauRisque.Eleve,
+                        SlaDepassePredite = true,
+                        ModelGenerationId = "sla-generation-1"
+                    });
+
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var timeProvider = new ManualTimeProvider(asOf);
+        var service = new SlaPredictionDashboardService(
+            db,
+            predictionService.Object,
+            NullLogger<SlaPredictionDashboardService>.Instance,
+            dashboardRunCache: cache,
+            timeProvider: timeProvider);
+
+        var first = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            Page = 1,
+            PageSize = 1,
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+        var firstRunId = Assert.IsType<string>(first.DashboardRunId);
+        Assert.Equal(asOf.UtcDateTime, first.DashboardAsOfUtc);
+        Assert.Equal(3, first.RiskTickets.TotalCount);
+        Assert.Equal(3, first.RiskTickets.Items.Single().TicketId);
+        var firstOverdueItem = Assert.Single(first.OverdueTickets.Items);
+        Assert.Equal(1, firstOverdueItem.TicketId);
+        Assert.Equal(60d, firstOverdueItem.OverdueMinutes!.Value);
+
+        timeProvider.Advance(TimeSpan.FromMinutes(3));
+        var second = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            DashboardRunId = firstRunId,
+            Page = 2,
+            PageSize = 1,
+            OverduePage = 1,
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+
+        Assert.Equal(firstRunId, second.DashboardRunId);
+        Assert.Equal(first.DashboardAsOfUtc, second.DashboardAsOfUtc);
+        Assert.Equal(4, second.RiskTickets.Items.Single().TicketId);
+        Assert.Equal(3, second.RiskTickets.TotalCount);
+        Assert.Equal(1, second.OverdueTickets.Items.Single().TicketId);
+        Assert.Equal(firstOverdueItem.OverdueMinutes, second.OverdueTickets.Items.Single().OverdueMinutes);
+        VerifyPredictionCount(predictionService, 5);
+
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery
+            {
+                DashboardRunId = firstRunId,
+                Page = 2,
+                PageSize = 1,
+                Category = "different-category",
+                SortBy = "probability",
+                SortDirection = "desc"
+            }));
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery
+            {
+                DashboardRunId = firstRunId,
+                Page = 2,
+                PageSize = 1,
+                SortBy = "createdAt",
+                SortDirection = "asc"
+            }));
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery
+            {
+                DashboardRunId = firstRunId,
+                Page = 2,
+                PageSize = 2,
+                SortBy = "probability",
+                SortDirection = "desc"
+            }));
+        VerifyPredictionCount(predictionService, 5);
+
+        var newTicket = Ticket(6, TicketStatus.Ouvert);
+        newTicket.DateCreation = asOf.UtcDateTime.AddMinutes(1);
+        db.Tickets.Add(newTicket);
+        await db.SaveChangesAsync();
+
+        var unchangedSnapshot = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            DashboardRunId = firstRunId,
+            Page = 3,
+            PageSize = 1,
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+        Assert.Equal(3, unchangedSnapshot.RiskTickets.TotalCount);
+        Assert.Equal(5, unchangedSnapshot.RiskTickets.Items.Single().TicketId);
+        Assert.Equal(first.DashboardAsOfUtc, unchangedSnapshot.DashboardAsOfUtc);
+        VerifyPredictionCount(predictionService, 5);
+
+        cache.Remove($"sla-dashboard-run:{firstRunId}");
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery { DashboardRunId = firstRunId }));
+        VerifyPredictionCount(predictionService, 5);
+
+        var refreshed = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            Page = 1,
+            PageSize = 1,
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+        Assert.NotEqual(firstRunId, refreshed.DashboardRunId);
+        Assert.True(refreshed.DashboardAsOfUtc > first.DashboardAsOfUtc);
+        Assert.Equal(6, refreshed.TotalEligible);
+        Assert.Equal(4, refreshed.RiskTickets.TotalCount);
+        VerifyPredictionCount(predictionService, 11);
+
+        timeProvider.Advance(TimeSpan.FromMinutes(15));
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery
+            {
+                DashboardRunId = refreshed.DashboardRunId,
+                Page = 2,
+                PageSize = 1,
+                SortBy = "probability",
+                SortDirection = "desc"
+            }));
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            service.GetAsync(new SlaRiskTicketQuery
+            {
+                DashboardRunId = Guid.NewGuid().ToString("N")
+            }));
+        VerifyPredictionCount(predictionService, 11);
+
+        var noCacheService = new SlaPredictionDashboardService(
+            db,
+            predictionService.Object,
+            NullLogger<SlaPredictionDashboardService>.Instance,
+            timeProvider: timeProvider);
+        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
+            noCacheService.GetAsync(new SlaRiskTicketQuery { DashboardRunId = firstRunId }));
+        VerifyPredictionCount(predictionService, 11);
+    }
+
+    [Fact]
+    public async Task GetAsync_RejectsMixedModelGenerationsWithinOneSnapshot()
+    {
+        await using var db = CreateDatabase();
+        db.Companies.Add(new Companies { Id = 1, RaisonSociale = "Client" });
+        db.Tickets.AddRange(Ticket(1, TicketStatus.Ouvert), Ticket(2, TicketStatus.Ouvert));
+        await db.SaveChangesAsync();
+
+        var predictionService = new Mock<ISlaPredictionService>();
+        predictionService
+            .Setup(service => service.PredictAtAsync(
+                It.IsAny<Ticket>(),
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Ticket ticket, DateTime _, CancellationToken __) => new SlaPredictionResponse
+            {
+                StatutPrediction = SlaPredictionStatuses.FutureBreachRisk,
+                ProbabiliteDepassement = 0.8f,
+                NiveauRisque = NiveauRisque.Eleve,
+                SlaDepassePredite = true,
+                ModelGenerationId = $"generation-{ticket.Id}"
+            });
+
+        var service = new SlaPredictionDashboardService(
+            db,
+            predictionService.Object,
+            NullLogger<SlaPredictionDashboardService>.Instance,
+            dashboardRunCache: new MemoryCache(new MemoryCacheOptions()));
+
+        await Assert.ThrowsAsync<SlaDashboardModelGenerationChangedException>(() => service.GetAsync());
+    }
+
+    private static void VerifyPredictionCount(Mock<ISlaPredictionService> predictionService, int expectedCount)
+    {
+        predictionService.Verify(
+            service => service.PredictAtAsync(
+                It.IsAny<Ticket>(),
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()),
+            Times.Exactly(expectedCount));
+    }
+
     [Fact]
     public async Task GetAsync_MapsF1PrecisionRecallAndRocAucFromMetadataReport()
     {

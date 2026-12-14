@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DashboardPredictif from '../pages/predictif/DashboardPredictif';
 import { predictionsApi } from '../api/predictionsApi';
@@ -70,6 +70,7 @@ const dashboard: DashboardPredictifDTO = {
     rank: 1,
     timestamp: '2026-09-08T23:00:00Z',
   }],
+  topPrioritairesNonClasses: [],
   modelMetrics: { slaModelLoaded: true, satisfactionModelLoaded: true, lastTrainingDate: null, totalPredictions: 18, models: {} },
   generatedAt: '2026-09-08T23:00:00Z',
   ticketsOuverts: 10,
@@ -86,6 +87,29 @@ function renderDashboard() {
 
 describe('DashboardPredictif', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('shows TOPSIS tickets with unavailable duration separately from ranked tickets', async () => {
+    vi.mocked(predictionsApi.getDashboard).mockResolvedValue({
+      ...dashboard,
+      topPrioritairesNonClasses: [{
+        ticketId: 99,
+        reference: 'ST-99',
+        titreTicket: 'Durée inconnue',
+        nomClient: 'Client',
+        priorite: 'High',
+        reason: 'Durée estimée indisponible',
+      }],
+    });
+
+    renderDashboard();
+
+    const section = (await screen.findByRole('heading', { name: 'Tickets non classés — durée estimée indisponible' })).closest('section');
+    expect(section).not.toBeNull();
+    const table = within(section as HTMLElement).getByRole('table');
+    expect(within(table).getByText('Durée estimée indisponible')).toBeInTheDocument();
+    expect(within(table).queryByText('Rang')).not.toBeInTheDocument();
+    expect(within(table).queryByText('Score TOPSIS')).not.toBeInTheDocument();
+  });
 
   it('shows all selected top-N agent labels in fixed-size predictive charts', async () => {
     vi.mocked(predictionsApi.getDashboard).mockResolvedValue({
@@ -407,6 +431,7 @@ describe('DashboardPredictif', () => {
       topSlaTickets: [],
       topSatisfactionTickets: [],
       topPrioritaires: [],
+      topPrioritairesNonClasses: [],
     });
 
     renderDashboard();

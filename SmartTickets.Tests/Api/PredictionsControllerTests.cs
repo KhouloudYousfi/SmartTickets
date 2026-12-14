@@ -10,10 +10,13 @@ using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Hosting;
 using Moq;
 using SmartTickets.Api.Controllers;
+using SmartTickets.Core.DTOs.Satisfaction;
+using SmartTickets.Core.DTOs.SlaPrediction;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
 using SmartTickets.Core.Interfaces;
 using SmartTickets.Infrastructure.Data;
+using SmartTickets.Infrastructure.Services;
 using SmartTickets.ML.Configuration;
 using SmartTickets.ML.DTOs;
 using SmartTickets.ML.Exceptions;
@@ -59,6 +62,18 @@ public class PredictionsControllerTests : IDisposable
                 It.IsAny<int>(),
                 It.IsAny<DateTime>()))
             .ReturnsAsync(new List<RankingResponse>());
+        _rankingMock.Setup(m => m.RankWithSummaryAsync(
+                It.IsAny<IReadOnlyCollection<Ticket>>(),
+                It.IsAny<int>(),
+                It.IsAny<DateTime>()))
+            .ReturnsAsync(new RankingSummaryResponse());
+        _rankingMock.Setup(m => m.RankWithSummaryAsync(
+                It.IsAny<IReadOnlyCollection<Ticket>>(),
+                It.IsAny<IReadOnlyCollection<PredictiveTicketSnapshot>>(),
+                It.IsAny<int>(),
+                It.IsAny<DateTime>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RankingSummaryResponse());
         _rankingMock.Setup(m => m.RankAsync(
                 It.IsAny<IReadOnlyCollection<Ticket>>(),
                 It.IsAny<int>(),
@@ -150,6 +165,66 @@ public class PredictionsControllerTests : IDisposable
 
         // Assert
         Assert.IsType<OkObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task DashboardEndpoints_ReturnGoneWhenRunIsUnavailable()
+    {
+        var slaDashboard = new Mock<ISlaPredictionDashboardService>();
+        slaDashboard
+            .Setup(service => service.GetAsync(
+                It.IsAny<SlaRiskTicketQuery?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DashboardRunUnavailableException("expired-run"));
+        var satisfactionDashboard = new Mock<ISatisfactionDashboardService>();
+        satisfactionDashboard
+            .Setup(service => service.GetAsync(
+                It.IsAny<SatisfactionTicketQuery?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DashboardRunUnavailableException("expired-run"));
+        var controller = new PredictionsController(
+            _slaMock.Object,
+            _satisfactionMock.Object,
+            _rankingMock.Object,
+            _modelProviderMock.Object,
+            _dbContext,
+            NullLogger<PredictionsController>.Instance,
+            _envMock.Object,
+            slaDashboard.Object,
+            satisfactionDashboardService: satisfactionDashboard.Object);
+
+        var slaResult = await controller.GetSlaDashboard(
+            new SlaRiskTicketQuery { DashboardRunId = "expired-run" });
+        var satisfactionResult = await controller.GetSatisfactionDashboard(
+            new SatisfactionTicketQuery { DashboardRunId = "expired-run" });
+
+        Assert.Equal(410, Assert.IsType<ObjectResult>(slaResult.Result).StatusCode);
+        Assert.Equal(410, Assert.IsType<ObjectResult>(satisfactionResult.Result).StatusCode);
+    }
+
+    [Fact]
+    public async Task SlaDashboard_ReturnsServiceUnavailableWhenModelGenerationChanges()
+    {
+        var slaDashboard = new Mock<ISlaPredictionDashboardService>();
+        slaDashboard
+            .Setup(service => service.GetAsync(
+                It.IsAny<SlaRiskTicketQuery?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SlaDashboardModelGenerationChangedException(
+                new[] { "generation-1", "generation-2" }));
+        var controller = new PredictionsController(
+            _slaMock.Object,
+            _satisfactionMock.Object,
+            _rankingMock.Object,
+            _modelProviderMock.Object,
+            _dbContext,
+            NullLogger<PredictionsController>.Instance,
+            _envMock.Object,
+            slaDashboard.Object);
+
+        var result = await controller.GetSlaDashboard(new SlaRiskTicketQuery());
+
+        Assert.Equal(503, Assert.IsType<ObjectResult>(result.Result).StatusCode);
     }
 
     [Fact]
@@ -245,10 +320,21 @@ public class PredictionsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetRanking_WithMissingIntervention_DoesNotFail()
+    public async Task GetRanking_SeparatesMissingDurationFromARealZero()
     {
         _dbContext.Companies.Add(new Companies { Id = 1, RaisonSociale = "Client test" });
-        _dbContext.Tickets.Add(MakeTicket(id: 70, statut: TicketStatus.Ouvert));
+        _dbContext.Interventions.Add(new Intervention
+        {
+            Id = 70,
+            Nom = "Intervention zéro",
+            CategorieId = 1,
+            PrixForfaitaire = 0,
+            DureeEstimeeMinutes = 0
+        });
+        var noIntervention = MakeTicket(id: 70, statut: TicketStatus.Ouvert);
+        var zeroDuration = MakeTicket(id: 71, statut: TicketStatus.Ouvert);
+        zeroDuration.InterventionId = 70;
+        _dbContext.Tickets.AddRange(noIntervention, zeroDuration);
         await _dbContext.SaveChangesAsync();
 
         var realRankingService = new TopsisRankingService(
@@ -271,10 +357,22 @@ public class PredictionsControllerTests : IDisposable
 
         var response = Assert.IsType<OkObjectResult>(result);
         var summary = Assert.IsType<RankingSummaryResponse>(response.Value);
-        Assert.Single(summary.Rankings);
-        Assert.Equal(0d, summary.Rankings[0].DureeEstimeeMinutes);
-        Assert.Equal(1, summary.TotalPopulation);
+        var ranked = Assert.Single(summary.Rankings);
+        Assert.Equal(zeroDuration.Id, ranked.TicketId);
+        Assert.Equal(0d, ranked.DureeEstimeeMinutes);
+        Assert.Equal(2, summary.TotalPopulation);
         Assert.Equal(1, summary.EligibleForRanking);
+        Assert.Equal(1, summary.ExcludedCount);
+        Assert.Equal(1, summary.ExclusionReasons.EstimatedDurationUnavailable);
+        var unranked = Assert.Single(summary.UnrankedTickets);
+        Assert.Equal(noIntervention.Id, unranked.TicketId);
+        Assert.Equal("Durée estimée indisponible", unranked.Reason);
+        var unrankedJson = JsonSerializer.Serialize(unranked, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+        });
+        Assert.DoesNotContain("rank", unrankedJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("score", unrankedJson, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -446,6 +544,8 @@ public class PredictionsControllerTests : IDisposable
     public async Task Ranking_AllowsTopNAboveFormer500Limit()
     {
         var ticket = MakeTicket(id: 501, statut: TicketStatus.Ouvert);
+        ticket.InterventionId = 1;
+        ticket.Intervention = new Intervention { Id = 1, Nom = "Intervention", DureeEstimeeMinutes = 30 };
         _dbContext.Tickets.Add(ticket);
         await _dbContext.SaveChangesAsync();
 
@@ -589,6 +689,16 @@ public class PredictionsControllerTests : IDisposable
         eligible.DateCreation = DateTime.UtcNow.AddHours(-2);
         unavailable.DateCreation = DateTime.UtcNow.AddHours(-2);
         _dbContext.Companies.Add(new Companies { Id = 1, RaisonSociale = "Ranking client" });
+        _dbContext.Interventions.Add(new Intervention
+        {
+            Id = 1,
+            Nom = "Intervention ranking",
+            CategorieId = 1,
+            PrixForfaitaire = 0,
+            DureeEstimeeMinutes = 30
+        });
+        eligible.InterventionId = 1;
+        unavailable.InterventionId = 1;
         _dbContext.Tickets.AddRange(eligible, unavailable);
         await _dbContext.SaveChangesAsync();
 

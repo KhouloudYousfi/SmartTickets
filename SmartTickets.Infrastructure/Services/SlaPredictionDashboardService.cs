@@ -1,4 +1,6 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using SmartTickets.Core.DTOs.SlaPrediction;
 using SmartTickets.Core.DTOs;
@@ -16,6 +18,7 @@ namespace SmartTickets.Infrastructure.Services;
 
 public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardService
 {
+    private static readonly TimeSpan DashboardRunLifetime = TimeSpan.FromMinutes(15);
     private static readonly TicketStatus[] ActiveStatuses =
     {
         TicketStatus.Ouvert
@@ -25,25 +28,63 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
     private readonly ISlaPredictionService _predictionService;
     private readonly ILogger<SlaPredictionDashboardService> _logger;
     private readonly IModelProvider? _modelProvider;
+    private readonly IMemoryCache? _dashboardRunCache;
+    private readonly TimeProvider _timeProvider;
 
     public SlaPredictionDashboardService(
         AppDbContext db,
         ISlaPredictionService predictionService,
         ILogger<SlaPredictionDashboardService> logger,
-        IModelProvider? modelProvider = null)
+        IModelProvider? modelProvider = null,
+        IMemoryCache? dashboardRunCache = null,
+        TimeProvider? timeProvider = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _predictionService = predictionService ?? throw new ArgumentNullException(nameof(predictionService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _modelProvider = modelProvider;
+        _dashboardRunCache = dashboardRunCache;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<SlaPredictionDashboardResponse> GetAsync(
         SlaRiskTicketQuery? query = null,
         CancellationToken cancellationToken = default)
     {
-        var now = DateTime.UtcNow;
-        var currentMonthStart = StartOfUtcMonth(now);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
+        var normalizedQuery = NormalizeQuery(query);
+        if (!string.IsNullOrWhiteSpace(normalizedQuery.DashboardRunId))
+        {
+            if (_dashboardRunCache?.TryGetValue(
+                    $"sla-dashboard-run:{normalizedQuery.DashboardRunId}",
+                    out var cachedObject) != true ||
+                cachedObject is not SlaDashboardRun cachedRun)
+            {
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            if (cachedRun.ExpiresAtUtc <= now)
+            {
+                _dashboardRunCache.Remove($"sla-dashboard-run:{normalizedQuery.DashboardRunId}");
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            if (!string.Equals(
+                    cachedRun.ContextFingerprint,
+                    BuildRunFingerprint(normalizedQuery, cachedRun.AsOfUtc, cachedRun.ModelGenerationId),
+                    StringComparison.Ordinal))
+            {
+                throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
+            }
+
+            return WithTicketPages(
+                cachedRun.Response,
+                cachedRun.Predictions,
+                cachedRun.OverdueTickets,
+                normalizedQuery,
+                cachedRun.AsOfUtc);
+        }
 
         var tickets = await _db.Tickets
             .AsNoTracking()
@@ -78,6 +119,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
 
         var successfulPredictions = new List<SlaOperationalPrediction>(tickets.Count);
         var overdueTickets = new List<Ticket>();
+        var modelGenerationIds = new HashSet<string>(StringComparer.Ordinal);
         var failedPredictions = 0;
         var alreadyOverdueTickets = 0;
         var outOfDomainTickets = 0;
@@ -89,6 +131,8 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
                 var prediction = await _predictionService
                     .PredictAtAsync(ticket, now, cancellationToken)
                     .ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(prediction?.ModelGenerationId))
+                    modelGenerationIds.Add(prediction.ModelGenerationId);
 
                 if (prediction?.StatutPrediction == SlaPredictionStatuses.AlreadyOverdue)
                 {
@@ -148,7 +192,11 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
             }
         }
 
-        return BuildResponse(
+        if (modelGenerationIds.Count > 1)
+            throw new SlaDashboardModelGenerationChangedException(modelGenerationIds);
+
+        var modelGenerationId = modelGenerationIds.SingleOrDefault();
+        var response = BuildResponse(
             successfulPredictions,
             historicalRows,
             currentMonthStart,
@@ -160,6 +208,28 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
             overdueTickets,
             now,
             outOfDomainTickets);
+        if (_dashboardRunCache is not null)
+        {
+            var runId = Guid.NewGuid().ToString("N");
+            var expiresAtUtc = now.Add(DashboardRunLifetime);
+            _dashboardRunCache.Set(
+                $"sla-dashboard-run:{runId}",
+                new SlaDashboardRun(
+                    response,
+                    successfulPredictions,
+                    overdueTickets,
+                    now,
+                    expiresAtUtc,
+                    modelGenerationId,
+                    BuildRunFingerprint(normalizedQuery, now, modelGenerationId)),
+                new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = DashboardRunLifetime
+                });
+            return WithTicketPages(response, successfulPredictions, overdueTickets, normalizedQuery, now,
+                runId);
+        }
+        return response;
     }
 
     public async Task<CriticalPriorityNotificationsResponse> GetCriticalPriorityNotificationsAsync(
@@ -190,7 +260,8 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
 
     internal static SlaPredictionDashboardResponse BuildResponse(
         IReadOnlyCollection<SlaOperationalPrediction> predictions)
-        => BuildResponse(predictions, Array.Empty<HistoricalSlaObservation>(), StartOfUtcMonth(DateTime.UtcNow));
+        => BuildResponse(predictions, Array.Empty<HistoricalSlaObservation>(),
+            ReportPeriodHelper.ResolveTunisMonthStartUtc(DateTime.UtcNow));
 
     internal static SlaPredictionDashboardResponse BuildResponse(
         IReadOnlyCollection<SlaOperationalPrediction> predictions,
@@ -215,10 +286,10 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         var trend = BuildRiskTrend(analyzed, historical, currentMonthStart);
         var monthlyForecast = MonthlyForecastCalculator.ForecastNextTwoMonths(
             historical.Months.Select(month => new MonthlyForecastObservation(
-                DateOnly.FromDateTime(month.Month),
+                month.Month,
                 100d * month.BreachedTickets / month.EligibleTickets,
                 month.EligibleTickets)).ToArray(),
-            DateOnly.FromDateTime(currentMonthStart),
+            ReportPeriodHelper.ResolveTunisMonth(currentMonthStart),
             0d,
             100d,
             MonthlyForecastMethod.Naive,
@@ -226,6 +297,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
 
         return new SlaPredictionDashboardResponse
         {
+            DashboardAsOfUtc = DateTime.SpecifyKind(asOfUtc ?? DateTime.UtcNow, DateTimeKind.Utc),
             TotalEligible = totalEligible ?? analyzed.Count,
             SuccessfulPredictions = analyzed.Count,
             FailedPredictions = failedPredictions ?? 0,
@@ -397,6 +469,81 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         };
     }
 
+    private static string BuildRunFingerprint(
+        NormalizedTicketQuery query,
+        DateTime asOfUtc,
+        string? modelGenerationId) =>
+        string.Join("|",
+            query.PageSize,
+            query.Search,
+            query.RiskLevel,
+            query.Category,
+            query.Agent,
+            query.Priority,
+            query.MinimumProbability,
+            query.SortBy,
+            query.SortDirection,
+            asOfUtc.ToString("O", CultureInfo.InvariantCulture),
+            modelGenerationId ?? "<unavailable>");
+
+    private static SlaPredictionDashboardResponse WithTicketPages(
+        SlaPredictionDashboardResponse response,
+        IReadOnlyCollection<SlaOperationalPrediction> predictions,
+        IReadOnlyCollection<Ticket> overdueTickets,
+        NormalizedTicketQuery query,
+        DateTime asOfUtc,
+        string? runId = null)
+    {
+        return new SlaPredictionDashboardResponse
+        {
+            DashboardRunId = runId ?? query.DashboardRunId,
+            DashboardAsOfUtc = DateTime.SpecifyKind(asOfUtc, DateTimeKind.Utc),
+            TotalEligible = response.TotalEligible,
+            SuccessfulPredictions = response.SuccessfulPredictions,
+            FailedPredictions = response.FailedPredictions,
+            AlreadyOverdueTickets = response.AlreadyOverdueTickets,
+            OutOfDomainTickets = response.OutOfDomainTickets,
+            IsPartialResult = response.IsPartialResult,
+            Kpis = response.Kpis,
+            RiskDistribution = response.RiskDistribution,
+            RiskByCategory = response.RiskByCategory,
+            RiskByAgent = response.RiskByAgent,
+            RiskTrend = response.RiskTrend,
+            MonthlyForecast = response.MonthlyForecast,
+            ProbabilityDistribution = response.ProbabilityDistribution,
+            RiskByPriority = response.RiskByPriority,
+            RiskTickets = BuildRiskTickets(predictions, ToQuery(query)),
+            OverdueTickets = BuildOverdueTickets(overdueTickets, ToQuery(query), asOfUtc),
+            ModelPerformance = response.ModelPerformance
+        };
+    }
+
+    private static SlaRiskTicketQuery ToQuery(NormalizedTicketQuery query) =>
+        new()
+        {
+            Page = query.Page,
+            OverduePage = query.OverduePage,
+            PageSize = query.PageSize,
+            Search = query.Search,
+            RiskLevel = query.RiskLevel,
+            Category = query.Category,
+            Agent = query.Agent,
+            Priority = query.Priority,
+            MinimumProbability = query.MinimumProbability,
+            SortBy = query.SortBy,
+            SortDirection = query.SortDirection,
+            DashboardRunId = query.DashboardRunId
+        };
+
+    private sealed record SlaDashboardRun(
+        SlaPredictionDashboardResponse Response,
+        IReadOnlyCollection<SlaOperationalPrediction> Predictions,
+        IReadOnlyCollection<Ticket> OverdueTickets,
+        DateTime AsOfUtc,
+        DateTime ExpiresAtUtc,
+        string? ModelGenerationId,
+        string ContextFingerprint);
+
     private static NormalizedTicketQuery NormalizeQuery(SlaRiskTicketQuery? query)
     {
         var source = query ?? new SlaRiskTicketQuery();
@@ -420,6 +567,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
             Math.Max(1, source.Page),
             Math.Max(1, source.OverduePage),
             Math.Clamp(source.PageSize, 1, 100),
+            source.DashboardRunId,
             source.Search?.Trim(),
             riskLevel,
             source.Category?.Trim(),
@@ -585,7 +733,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         IReadOnlyCollection<HistoricalSlaObservation> rows)
     {
         var monthly = rows
-            .GroupBy(row => StartOfUtcMonth(row.ClosedAtUtc))
+            .GroupBy(row => ReportPeriodHelper.ResolveTunisMonth(row.ClosedAtUtc))
             .OrderBy(group => group.Key)
             .Select(group =>
             {
@@ -798,9 +946,6 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
     private static double? Percentage(int count, int total) =>
         total == 0 ? null : count / (double)total * 100d;
 
-    private static DateTime StartOfUtcMonth(DateTime value) =>
-        new(value.Year, value.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private static bool IsBreached(HistoricalSlaObservation row) =>
         row.RealDurationMinutes > (double)row.SlaHours * 60d;
 
@@ -825,7 +970,7 @@ internal sealed record HistoricalSlaObservation(
     decimal SlaHours);
 
 internal sealed record HistoricalSlaMonth(
-    DateTime Month,
+    DateOnly Month,
     int EligibleTickets,
     int BreachedTickets,
     int CompliantTickets);
@@ -838,6 +983,7 @@ internal sealed record NormalizedTicketQuery(
     int Page,
     int OverduePage,
     int PageSize,
+    string? DashboardRunId,
     string? Search,
     string? RiskLevel,
     string? Category,

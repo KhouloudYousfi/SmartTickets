@@ -132,7 +132,7 @@ public sealed class TopsisRankingService : ITopsisRankingService
         return responses;
     }
 
-    public Task<IReadOnlyList<RankingResponse>> RankAsync(
+    public async Task<IReadOnlyList<RankingResponse>> RankAsync(
         IReadOnlyCollection<Ticket> tickets,
         IReadOnlyCollection<PredictiveTicketSnapshot> snapshots,
         int topN,
@@ -144,27 +144,22 @@ public sealed class TopsisRankingService : ITopsisRankingService
         if (topN < 0)
             throw new ArgumentOutOfRangeException(nameof(topN));
 
-        var snapshotById = snapshots
-            .Where(snapshot => snapshot.TopsisEligible
-                && (snapshot.SlaAlreadyOverdue || snapshot.SlaRiskScore.HasValue)
-                && snapshot.PredictedSatisfaction.HasValue)
-            .ToDictionary(snapshot => snapshot.TicketId);
-        var eligibleTickets = tickets
-            .Where(ticket => snapshotById.ContainsKey(ticket.Id))
-            .ToList();
+        if (!CanUseSnapshotsForPopulation(tickets, snapshots, asOf))
+            return await RankAsync(tickets, topN, asOf, CancellationToken.None).ConfigureAwait(false);
 
-        if (eligibleTickets.Count == 0)
-            return Task.FromResult<IReadOnlyList<RankingResponse>>(Array.Empty<RankingResponse>());
+        if (tickets.Count == 0)
+            return Array.Empty<RankingResponse>();
 
         if (!_weights.Value.IsValid)
             throw new InvalidOperationException("Les poids TOPSIS sont invalides.");
 
-        var orderedSnapshots = eligibleTickets
+        var snapshotById = snapshots.ToDictionary(snapshot => snapshot.TicketId);
+        var orderedSnapshots = tickets
             .Select(ticket => snapshotById[ticket.Id])
             .ToList();
         var predictions = new PredictionBundle
         {
-            Tickets = eligibleTickets,
+            Tickets = tickets.ToList(),
             Sla = orderedSnapshots
                 .Select(snapshot => new SlaPredictionResponse
                 {
@@ -192,13 +187,12 @@ public sealed class TopsisRankingService : ITopsisRankingService
             SatisfactionAvailable = orderedSnapshots.Select(_ => true).ToList()
         };
 
-        var vectors = BuildCriteriaVectors(eligibleTickets, predictions, asOf);
+        var vectors = BuildCriteriaVectors(tickets, predictions, asOf);
         var results = _rankingEngine.Rank(vectors, _weights.Value);
-        var responses = BuildResponses(eligibleTickets, vectors, results, predictions, asOf);
+        var responses = BuildResponses(tickets, vectors, results, predictions, asOf);
         var requestedTopN = topN == 0 ? responses.Count : topN;
 
-        return Task.FromResult<IReadOnlyList<RankingResponse>>(
-            responses.Take(requestedTopN).ToList());
+        return responses.Take(requestedTopN).ToList();
     }
 
     public async Task<RankingSummaryResponse> RankWithSummaryAsync(
@@ -212,10 +206,21 @@ public sealed class TopsisRankingService : ITopsisRankingService
         ArgumentNullException.ThrowIfNull(snapshots);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var rankings = await RankAsync(tickets, snapshots, topN, asOf).ConfigureAwait(false);
-        var rankedList = rankings.ToList();
+        if (topN < 0)
+            throw new ArgumentOutOfRangeException(nameof(topN));
+
+        if (!CanUseSnapshotsForPopulation(tickets, snapshots, asOf))
+        {
+            return await RankWithSummaryAsync(tickets, topN, asOf, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var allRankings = await RankAsync(tickets, snapshots, topN: 0, asOf).ConfigureAwait(false);
+        var rankedList = allRankings.ToList();
         var snapshotById = snapshots.ToDictionary(snapshot => snapshot.TicketId);
         var exclusionReasons = new RankingExclusionReasons();
+        var unrankedTickets = BuildDurationUnavailableTickets(tickets);
+        exclusionReasons.EstimatedDurationUnavailable = unrankedTickets.Count;
 
         foreach (var ticket in tickets)
         {
@@ -244,7 +249,8 @@ public sealed class TopsisRankingService : ITopsisRankingService
 
         return new RankingSummaryResponse
         {
-            Rankings = rankedList,
+            Rankings = topN == 0 ? rankedList : rankedList.Take(topN).ToList(),
+            UnrankedTickets = unrankedTickets,
             TotalPopulation = tickets.Count,
             EligibleForRanking = rankedList.Count,
             ExcludedCount = tickets.Count - rankedList.Count,
@@ -292,6 +298,8 @@ public sealed class TopsisRankingService : ITopsisRankingService
 
         var predictions = await CollectPredictionsAsync(ticketList, asOf, cancellationToken).ConfigureAwait(false);
         var exclusionReasons = new RankingExclusionReasons();
+        var unrankedTickets = BuildDurationUnavailableTickets(ticketList);
+        exclusionReasons.EstimatedDurationUnavailable = unrankedTickets.Count;
         var candidateVectors = new List<TopsisCriteriaVector>(ticketList.Count);
 
         for (var i = 0; i < ticketList.Count; i++)
@@ -299,6 +307,9 @@ public sealed class TopsisRankingService : ITopsisRankingService
             var ticket = ticketList[i];
             var sla = predictions.Sla[i];
             var satisfaction = predictions.Satisfaction[i];
+
+            if (!HasValidEstimatedDuration(ticket))
+                continue;
 
             if (predictions.InvalidSlaProbability[i])
             {
@@ -348,8 +359,8 @@ public sealed class TopsisRankingService : ITopsisRankingService
                 RisqueSla = IsAlreadyOverdue(sla) ? 1d : sla.ProbabiliteDepassement!.Value,
                 SlaAlreadyOverdue = IsAlreadyOverdue(sla),
                 Satisfaction = satisfaction.NotePredite,
-                DureeEstimee = ticket.Intervention?.DureeEstimeeMinutes ?? 0d,
-                NombreCollaborateurs = ticket.Collaborateurs?.Count ?? 0
+                DureeEstimee = ticket.Intervention!.DureeEstimeeMinutes,
+                NombreCollaborateurs = ticket.Collaborateurs?.Select(collaborateur => collaborateur.AgentId).Distinct().Count() ?? 0
             });
         }
 
@@ -362,7 +373,8 @@ public sealed class TopsisRankingService : ITopsisRankingService
                 TotalPopulation = ticketList.Count,
                 EligibleForRanking = 0,
                 ExcludedCount = ticketList.Count,
-                ExclusionReasons = exclusionReasons
+                ExclusionReasons = exclusionReasons,
+                UnrankedTickets = unrankedTickets
             };
         }
 
@@ -374,6 +386,7 @@ public sealed class TopsisRankingService : ITopsisRankingService
         return new RankingSummaryResponse
         {
             Rankings = rankedResponses,
+            UnrankedTickets = unrankedTickets,
             TotalPopulation = ticketList.Count,
             EligibleForRanking = eligibleForRanking,
             ExcludedCount = ticketList.Count - eligibleForRanking,
@@ -512,6 +525,142 @@ public sealed class TopsisRankingService : ITopsisRankingService
     private static string ComputeHash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+    private static bool CanUseSnapshotsForPopulation(
+        IReadOnlyCollection<Ticket> tickets,
+        IReadOnlyCollection<PredictiveTicketSnapshot> snapshots,
+        DateTime asOf)
+    {
+        if (tickets.Count != snapshots.Count)
+            return false;
+
+        if (tickets.Count == 0)
+            return true;
+
+        if (tickets.Select(ticket => ticket.Id).Distinct().Count() != tickets.Count
+            || snapshots.Select(snapshot => snapshot.TicketId).Distinct().Count() != snapshots.Count)
+        {
+            return false;
+        }
+
+        var snapshotById = snapshots.ToDictionary(snapshot => snapshot.TicketId);
+        ModelPredictionIdentity? slaIdentity = null;
+        ModelPredictionIdentity? satisfactionIdentity = null;
+
+        foreach (var ticket in tickets)
+        {
+            if (!snapshotById.TryGetValue(ticket.Id, out var snapshot)
+                || snapshot.PredictionAsOfUtc != asOf
+                || !snapshot.TopsisEligible
+                || !snapshot.SlaPredictionAvailable
+                || !snapshot.SatisfactionPredictionAvailable
+                || snapshot.PredictedSatisfaction is not float satisfaction
+                || !IsValidSatisfactionScore(satisfaction))
+            {
+                return false;
+            }
+
+            if (snapshot.SlaAlreadyOverdue)
+            {
+                if (snapshot.SlaRiskScore.HasValue)
+                    return false;
+            }
+            else
+            {
+                if (snapshot.SlaRiskScore is not float probability
+                    || !IsValidSlaProbability(probability)
+                    || !TryGetModelIdentity(
+                        snapshot.SlaModelGenerationId,
+                        snapshot.SlaModelVersion,
+                        snapshot.SlaModelArtifactHash,
+                        snapshot.SlaModelMetadataHash,
+                        out var currentSlaIdentity))
+                {
+                    return false;
+                }
+
+                if (slaIdentity.HasValue && slaIdentity.Value != currentSlaIdentity)
+                    return false;
+
+                slaIdentity = currentSlaIdentity;
+            }
+
+            if (!TryGetModelIdentity(
+                    snapshot.SatisfactionModelGenerationId,
+                    snapshot.SatisfactionModelVersion,
+                    snapshot.SatisfactionModelArtifactHash,
+                    snapshot.SatisfactionModelMetadataHash,
+                    out var currentSatisfactionIdentity))
+            {
+                return false;
+            }
+
+            if (satisfactionIdentity.HasValue && satisfactionIdentity.Value != currentSatisfactionIdentity)
+                return false;
+
+            satisfactionIdentity = currentSatisfactionIdentity;
+        }
+
+        return true;
+    }
+
+    private static bool TryGetModelIdentity(
+        string? generationId,
+        int? version,
+        string? artifactHash,
+        string? metadataHash,
+        out ModelPredictionIdentity identity)
+    {
+        if (string.IsNullOrWhiteSpace(generationId)
+            || !version.HasValue
+            || string.IsNullOrWhiteSpace(artifactHash)
+            || string.IsNullOrWhiteSpace(metadataHash))
+        {
+            identity = default;
+            return false;
+        }
+
+        identity = new ModelPredictionIdentity(
+            generationId,
+            version.Value,
+            artifactHash,
+            metadataHash);
+        return true;
+    }
+
+    private static void EnsureConsistentModelGeneration(
+        string modelName,
+        IEnumerable<(string? GenerationId, int? Version, string? ArtifactHash, string? MetadataHash)> predictions)
+    {
+        var identities = predictions.ToArray();
+        if (identities.Length == 0
+            || identities.All(identity =>
+                identity.GenerationId is null
+                && identity.Version is null
+                && identity.ArtifactHash is null
+                && identity.MetadataHash is null))
+        {
+            return;
+        }
+
+        if (identities.Any(identity =>
+                string.IsNullOrWhiteSpace(identity.GenerationId)
+                || !identity.Version.HasValue
+                || string.IsNullOrWhiteSpace(identity.ArtifactHash)
+                || string.IsNullOrWhiteSpace(identity.MetadataHash))
+            || identities.Distinct().Count() != 1)
+        {
+            throw new MlPredictionException(
+                modelName,
+                "La génération du modèle a changé pendant le calcul; le classement doit être recalculé.");
+        }
+    }
+
+    private readonly record struct ModelPredictionIdentity(
+        string GenerationId,
+        int Version,
+        string ArtifactHash,
+        string MetadataHash);
+
     /// <summary>
     /// Collecte les prédictions ML pour chaque ticket.
     /// TOPSIS utilise les prédictions nécessaires et échoue explicitement si
@@ -626,6 +775,25 @@ public sealed class TopsisRankingService : ITopsisRankingService
             invalidSatisfactionScores.Add(hasInvalidSatisfactionScore);
         }
 
+        EnsureConsistentModelGeneration(
+            "SlaRisk",
+            slaPredictions
+                .Where(prediction => prediction is not null && IsFutureSlaProbability(prediction))
+                .Select(prediction => (
+                    prediction!.ModelGenerationId,
+                    prediction.ModelVersion,
+                    prediction.ModelArtifactHash,
+                    prediction.ModelMetadataHash)));
+        EnsureConsistentModelGeneration(
+            "Satisfaction",
+            satisfactionPredictions
+                .Where(prediction => prediction is not null)
+                .Select(prediction => (
+                    prediction!.ModelGenerationId,
+                    prediction.ModelVersion,
+                    prediction.ModelArtifactHash,
+                    prediction.ModelMetadataHash)));
+
         return new PredictionBundle
         {
             Tickets = ticketList,
@@ -669,14 +837,16 @@ public sealed class TopsisRankingService : ITopsisRankingService
             if (!IsUsableSlaAssessment(sla)
                 || !IsValidSatisfactionScore(satisfaction.NotePredite)
                 || !predictions.SlaAvailable[i]
-                || !predictions.SatisfactionAvailable[i])
+                || !predictions.SatisfactionAvailable[i]
+                || !HasValidEstimatedDuration(ticket))
             {
                 continue;
             }
 
             // Resolution/Anomaly runtime is absent. Build vector using active criteria only.
-            // DureeEstimee is taken from the domain ticket (minutes). Other removed criteria (TempsResolution, ScoreAnomalie, NombreMessages) are excluded.
-            double dureeEstimee = ticket.Intervention?.DureeEstimeeMinutes ?? 0d;
+            // DureeEstimee is taken from the domain ticket (minutes) when it is available.
+            // Other removed criteria (TempsResolution, ScoreAnomalie, NombreMessages) are excluded.
+            double dureeEstimee = ticket.Intervention!.DureeEstimeeMinutes;
 
             vectors.Add(new TopsisCriteriaVector
             {
@@ -692,7 +862,7 @@ public sealed class TopsisRankingService : ITopsisRankingService
                 SlaAlreadyOverdue = IsAlreadyOverdue(sla),
                 Satisfaction = satisfaction.NotePredite,
                 DureeEstimee = dureeEstimee,
-                NombreCollaborateurs = ticket.Collaborateurs?.Count ?? 0
+                NombreCollaborateurs = ticket.Collaborateurs?.Select(collaborateur => collaborateur.AgentId).Distinct().Count() ?? 0
             });
         }
 
@@ -740,6 +910,27 @@ public sealed class TopsisRankingService : ITopsisRankingService
             && value >= 1d
             && value <= 5d;
     }
+
+    private static bool HasValidEstimatedDuration(Ticket ticket)
+    {
+        return ticket.Intervention is not null
+            && ticket.Intervention.DureeEstimeeMinutes >= 0;
+    }
+
+    private static List<UnrankedTicketResponse> BuildDurationUnavailableTickets(
+        IEnumerable<Ticket> tickets) =>
+        tickets
+            .Where(ticket => !HasValidEstimatedDuration(ticket))
+            .Select(ticket => new UnrankedTicketResponse
+            {
+                TicketId = ticket.Id,
+                Reference = string.IsNullOrWhiteSpace(ticket.CodeUnidesk) ? $"#{ticket.Id}" : ticket.CodeUnidesk,
+                TitreTicket = ticket.Titre,
+                NomClient = ticket.Client?.RaisonSociale ?? "Non spécifié",
+                Priorite = ticket.Priorite.ToString(),
+                Reason = "Durée estimée indisponible"
+            })
+            .ToList();
 
     /// <summary>
     /// Mappe l'énumération <see cref="TicketPriority"/> vers une échelle numérique
