@@ -255,11 +255,9 @@ describe('canonical report rendering', () => {
       unit: 'tickets',
       dataNature: 'PREDICTED',
       dataPoints: [
-        { label: 'Très insatisfait', value: 10 },
-        { label: 'Insatisfait', value: 5 },
+        { label: 'Insatisfait', value: 10 },
         { label: 'Neutre', value: 15 },
-        { label: 'Satisfait', value: 8 },
-        { label: 'Très satisfait', value: 2 },
+        { label: 'Satisfait', value: 10 },
       ],
       keyFindings: [],
       status: 'AVAILABLE',
@@ -267,7 +265,7 @@ describe('canonical report rendering', () => {
 
     const { container } = renderPrintView(report);
 
-    expect(container.innerHTML).toContain('Très insatisfait');
+    expect(container.innerHTML).toContain('Insatisfait');
     expect(screen.getAllByText('Résumé exécutif').length).toBeGreaterThan(0);
     expect(container.innerHTML).not.toContain('Limitation :');
   });

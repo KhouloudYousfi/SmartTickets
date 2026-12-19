@@ -96,6 +96,14 @@ public class SlaPredictionService : ISlaPredictionService
                 "SlaRisk",
                 "La configuration SLA de l'entreprise est absente.",
                 ticket.Id);
+        if (slaHours <= 0m)
+        {
+            throw new MlPredictionException(
+                "SlaRisk",
+                "La durée SLA configurée doit être strictement positive.",
+                ticket.Id);
+        }
+
         var slaDeadline = FeatureCalculator.GetSlaDeadline(ticket.DateCreation, slaHours);
         if (FeatureCalculator.IsAlreadyOverdue(asOfUtc, slaDeadline))
         {
@@ -226,6 +234,14 @@ public class SlaPredictionService : ISlaPredictionService
     {
         var validatedMetadata = modelMetadata ?? throw new ArgumentNullException(nameof(modelMetadata));
         var probabilite = prediction.ProbabiliteDepassement;
+        if (!float.IsFinite(probabilite) || probabilite is < 0f or > 1f)
+        {
+            throw new MlPredictionException(
+                "SlaRisk",
+                "Le modèle a retourné une probabilité de dépassement SLA invalide.",
+                ticket.Id);
+        }
+
         var maxHeures = features.MaxHeuresTraitementTicket;
         var heuresRestantes = CalculateHeuresRestantes(
             ticket.DateCreation,

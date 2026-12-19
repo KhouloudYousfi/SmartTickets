@@ -105,7 +105,7 @@ public class PredictionsControllerTests : IDisposable
             .ReturnsAsync(new SatisfactionPredictionResponse
             {
                 NotePredite = 4.5f,
-                Niveau = NiveauSatisfaction.TresSatisfait
+                Niveau = NiveauSatisfaction.Satisfait
             });
         _satisfactionMock.Setup(m => m.PredictAtAsync(
                 It.IsAny<Ticket>(),
@@ -114,7 +114,7 @@ public class PredictionsControllerTests : IDisposable
             .ReturnsAsync(new SatisfactionPredictionResponse
             {
                 NotePredite = 4.5f,
-                Niveau = NiveauSatisfaction.TresSatisfait
+                Niveau = NiveauSatisfaction.Satisfait
             });
 
         _modelProviderMock.Setup(m => m.GetMetadata(It.IsAny<string>()))

@@ -29,7 +29,7 @@ public sealed class TopsisCriteriaVector
     public bool SlaAlreadyOverdue { get; init; }
 
     /// <summary>
-    /// Nombre de collaborateurs sur le ticket.
+    /// Nombre de collaborateurs distincts par AgentId; une liste absente vaut zéro.
     /// </summary>
     public double NombreCollaborateurs { get; init; }
 
@@ -41,7 +41,7 @@ public sealed class TopsisCriteriaVector
     public double Satisfaction { get; init; }
 
     /// <summary>
-    /// Durée estimée de traitement en minutes (utilisée comme critère de charge).
+    /// Durée estimée de l'intervention en minutes; une durée absente exclut le ticket avant la création du vecteur.
     /// </summary>
     public double DureeEstimee { get; init; }
 

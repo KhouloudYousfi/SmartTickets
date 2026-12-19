@@ -71,7 +71,7 @@ describe('authentication error state', () => {
     renderProtectedRoute();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('serveur');
-    expect(await screen.findByRole('main')).toBeInTheDocument();
+    expect(await screen.findByRole('main')).toHaveClass('text-text-primary');
     expect(screen.queryByText('Login page')).not.toBeInTheDocument();
     expect(screen.queryByText('Dashboard data')).not.toBeInTheDocument();
   });

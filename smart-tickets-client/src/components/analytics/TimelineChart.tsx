@@ -219,7 +219,7 @@ export default function TimelineChart({
                     className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
                       active
                         ? 'border-[#f05a28] bg-[#2b160f] text-white'
-                        : 'border-white/10 bg-white/[0.03] text-gray-400 hover:border-[#f05a28] hover:text-white'
+                        : 'border-white/10 bg-white/[0.03] text-gray-400 hover:border-[#f05a28] hover:text-primary'
                     }`}
                   >
                     {presetLabel}
@@ -230,12 +230,12 @@ export default function TimelineChart({
           </div>
           <div className="timeline-navigator-track">
             <svg className="timeline-navigator-overview" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
-              <rect x="0" y="0" width="100" height="32" fill="#171717" />
+              <rect x="0" y="0" width="100" height="32" fill="var(--theme-elevated)" />
               {navigator.map(({ path, color }, index) => (
                 <path key={`${color}-${index}`} d={path} fill="none" stroke={color} strokeWidth="1.25" vectorEffect="non-scaling-stroke" />
               ))}
-              <rect x="0" y="0" width={`${startPercent}%`} height="32" fill="#0b0b0b" />
-              <rect x={`${endPercent}%`} y="0" width={`${100 - endPercent}%`} height="32" fill="#0b0b0b" />
+              <rect x="0" y="0" width={`${startPercent}%`} height="32" fill="var(--theme-chart-mask)" />
+              <rect x={`${endPercent}%`} y="0" width={`${100 - endPercent}%`} height="32" fill="var(--theme-chart-mask)" />
               <rect
                 x={`${startPercent}%`}
                 y="1"

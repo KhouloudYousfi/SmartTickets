@@ -49,7 +49,7 @@ const dashboard: DashboardPredictifDTO = {
   categorySatisfactionAggregations: [],
   doubleRiskAggregations: [],
   riskCombinations: [{ label: 'SLA élevé + satisfaction faible', count: 2, percentage: 25 }],
-  scatter: { totalAvailable: 2, returnedCount: 1, points: [{ ticketId: 1, clientName: 'Client', agentName: 'Agent A', slaRiskScore: 0.9, slaRiskLevel: 3, predictedSatisfaction: 2, predictedSatisfactionLevel: 1, isDoubleRisk: true }] },
+  scatter: { totalAvailable: 2, returnedCount: 1, points: [{ ticketId: 1, clientName: 'Client', agentName: 'Agent A', slaRiskScore: 0.9, slaRiskLevel: 3, predictedSatisfaction: 2, predictedSatisfactionLevel: 0, isDoubleRisk: true }] },
   topSlaTickets: [{ ticketId: 1, titreTicket: 'SLA urgent', nomClient: 'Client', categorie: 'Réseau', risqueSla: 0.9, niveauRisque: 3, slaAlreadyOverdue: false, slaBreachObserved: null, rank: 1 }],
   topSatisfactionTickets: [{ ticketId: 2, titreTicket: 'Client insatisfait', nomClient: 'Client B', categorie: 'Logiciel', satisfactionPredite: 1.8, niveauSatisfaction: 0, rank: 1 }],
   topPrioritaires: [{
@@ -230,7 +230,7 @@ describe('DashboardPredictif', () => {
       'Quel niveau de risque SLA est le plus fréquent ?',
       'Quel niveau est le plus souvent prédit ?',
       'Part du groupe avec un risque futur élevé/critique ou une échéance dépassée; une échéance passée ne confirme pas un retard réel.',
-      'Part des prédictions de score inférieur à 3 parmi les tickets évalués par agent.',
+      'Part des prédictions de score inférieur à 2,5 parmi les tickets évalués par agent.',
       'Part du groupe avec un risque futur élevé/critique ou une échéance dépassée; une échéance passée ne confirme pas un retard réel.',
       'Moyenne des scores ML prédits, non des notes enregistrées.',
       'Le score ML de satisfaction et le risque SLA sont deux dimensions affichées séparément; ce graphique ne représente pas des notes réelles.',
@@ -363,11 +363,9 @@ describe('DashboardPredictif', () => {
         { label: 'Critique', count: 8, percentage: 8 / 35 * 100 },
       ],
       satisfactionDistribution: [
-        { label: 'Très insatisfait', count: 0, percentage: 0 },
         { label: 'Insatisfait', count: 1, percentage: 1 / 430 * 100 },
         { label: 'Neutre', count: 100, percentage: 100 / 430 * 100 },
-        { label: 'Satisfait', count: 200, percentage: 200 / 430 * 100 },
-        { label: 'Très satisfait', count: 129, percentage: 129 / 430 * 100 },
+        { label: 'Satisfait', count: 329, percentage: 329 / 430 * 100 },
       ],
     });
     renderDashboard();
@@ -384,9 +382,9 @@ describe('DashboardPredictif', () => {
     expect(contract).toHaveAttribute('data-sla-chart-value-count', '4');
     expect(contract).toHaveAttribute('data-sla-chart-values', '5,10,12,8');
     expect(contract).toHaveAttribute('data-satisfaction-chart-total', '430');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-label-count', '5');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-value-count', '5');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-values', '0,1,100,200,129');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-label-count', '3');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-value-count', '3');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-values', '1,100,329');
     const slaChart = await screen.findByTestId('dashboard-sla-chart-data');
     const satisfactionChart = await screen.findByTestId('dashboard-satisfaction-chart-data');
     expect(slaChart).toHaveAttribute('data-source-count', '35');
@@ -396,8 +394,8 @@ describe('DashboardPredictif', () => {
     expect((slaChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(35);
     expect(satisfactionChart).toHaveAttribute('data-source-count', '430');
     expect(satisfactionChart).toHaveAttribute('data-total', '430');
-    expect(satisfactionChart).toHaveAttribute('data-label-count', '5');
-    expect(satisfactionChart).toHaveAttribute('data-value-count', '5');
+    expect(satisfactionChart).toHaveAttribute('data-label-count', '3');
+    expect(satisfactionChart).toHaveAttribute('data-value-count', '3');
     expect((satisfactionChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(430);
     expect(contract).toBeEmptyDOMElement();
     expect(await screen.findByRole('status')).toHaveTextContent('Hors domaine du modèle.');

@@ -1034,8 +1034,6 @@ export function humanizeChartLabel(label: string): string {
     Critical: 'Critique',
     Eleve: 'Élevé',
     Modere: 'Modéré',
-    TresInsatisfait: 'Très insatisfait',
-    TresSatisfait: 'Très satisfait',
   } as Record<string, string>)[label] ?? label;
 }
 

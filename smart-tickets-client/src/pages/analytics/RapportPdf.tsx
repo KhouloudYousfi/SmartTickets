@@ -17,6 +17,7 @@ import { buildMethodologyContent, buildPredictedSatisfactionMetricItems, buildRe
 import type { ReportChartNarratives } from './narrativePresentation';
 import ClickableTicketTableRow from '../../components/tickets/ClickableTicketTableRow';
 import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '../../components/tickets/TicketDetailsOverlay';
+import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 async function prepareReportPrint() {
   const printDocument = document.querySelector<HTMLElement>('.report-print-document');
@@ -429,7 +430,7 @@ function RiskTable({ predictiveSla, loading, onPage }: { predictiveSla: ReportRe
     </div>
     {selectedTicket && <TicketDetailsOverlay
       ariaLabel="Détails du ticket à risque SLA du rapport"
-      kicker="SMART TICKETS · Risque SLA courant"
+      kicker={<SmartTicketsWordmark>· Risque SLA courant</SmartTicketsWordmark>}
       title={selectedTicket.title || `Ticket #${selectedTicket.ticketId}`}
       subtitle={`#${selectedTicket.ticketId} · ${selectedTicket.riskLevel}`}
       badge={<><span className="priority-stamp">RISQUE · {selectedTicket.riskLevel}</span><span className="ticket-priority-caption">Priorité · {selectedTicket.priority}</span></>}
@@ -494,7 +495,7 @@ function ReportTables({ report, sectionId, topsisPage = 1, topsisPageSize = 10, 
       </div>}
       {selectedRanking && <TicketDetailsOverlay
         ariaLabel="Détails du ticket du classement TOPSIS du rapport"
-        kicker="SMART TICKETS · Reçu de priorisation"
+        kicker={<SmartTicketsWordmark>· Reçu de priorisation</SmartTicketsWordmark>}
         title={selectedRanking.title || `Ticket #${selectedRanking.ticketId}`}
         subtitle={`#${selectedRanking.ticketId} · Rang TOPSIS #${selectedRanking.rank}`}
         badge={<><span className="priority-stamp">PRIORITÉ · {selectedRanking.priority}</span><span className="ticket-priority-caption">Priorité métier</span></>}

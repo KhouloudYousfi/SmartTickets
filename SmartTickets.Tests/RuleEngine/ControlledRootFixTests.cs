@@ -347,19 +347,16 @@ public sealed class ControlledRootFixTests
             [primaryInsight, secondaryInsight],
             [slaAlert, unrelatedAlert]);
 
-        Assert.Equal(2, recommendations.Count);
-        Assert.All(recommendations, recommendation =>
-            Assert.Equal(ReportRecommendationDto.HumanReviewClass, recommendation.RecommendationClass));
-        Assert.All(recommendations, recommendation =>
-        {
-            Assert.Equal(finding.Id, recommendation.FindingId);
-            Assert.Empty(recommendation.InsightId);
-            Assert.Equal(
-                ["PREDICTIVE_SLA_RISK_PRESENT", "PREDICTIVE_SLA_RISK_SECONDARY"],
-                recommendation.SourceInsightIds);
-            Assert.Equal(["ALERT_PREDICTIVE_SLA_RISK"], recommendation.SourceAlertIds);
-            Assert.Equal(finding.EvidenceIds, recommendation.EvidenceIds);
-        });
+        var recommendation = Assert.Single(recommendations);
+        Assert.Equal("CRITICAL_DOMINANT", recommendation.RecommendationState);
+        Assert.Equal(ReportRecommendationDto.HumanReviewClass, recommendation.RecommendationClass);
+        Assert.Equal(finding.Id, recommendation.FindingId);
+        Assert.Empty(recommendation.InsightId);
+        Assert.Equal(
+            ["PREDICTIVE_SLA_RISK_PRESENT", "PREDICTIVE_SLA_RISK_SECONDARY"],
+            recommendation.SourceInsightIds);
+        Assert.Equal(["ALERT_PREDICTIVE_SLA_RISK"], recommendation.SourceAlertIds);
+        Assert.Equal(finding.EvidenceIds, recommendation.EvidenceIds);
 
         var actions = new ReportActionPlanService()
             .BuildFromCanonicalRecommendations(recommendations, [finding]);

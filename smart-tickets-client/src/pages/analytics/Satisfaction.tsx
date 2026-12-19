@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { predictionsApi } from '../../api/predictionsApi';
 import { apiErrorMessage } from '../../api/apiErrorMessage';
-import type { SatisfactionDashboardResponse, SatisfactionTicketItem, SatisfactionTicketQuery } from '../../types/predictions';
+import type { SatisfactionDashboardResponse, SatisfactionLevelLabel, SatisfactionTicketItem, SatisfactionTicketQuery } from '../../types/predictions';
 import InteractivePriorityHeatmap from '../../components/analytics/InteractivePriorityHeatmap';
 import SectionHeading from '../../components/analytics/SectionHeading';
 import TimelineChart from '../../components/analytics/TimelineChart';
@@ -68,19 +68,18 @@ import { formatPriorityLabel } from '../../utils/ticketLabels';
 import { formatDateInTimeZone } from '../../utils/dateFormatting';
 import ClickableTicketTableRow from '../../components/tickets/ClickableTicketTableRow';
 import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '../../components/tickets/TicketDetailsOverlay';
+import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip, donutSelectionPlugin);
 
 const cardClass = 'glass-panel p-5';
 const filterControlClass = 'mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#101010] px-3 text-sm text-white transition-colors focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/30';
-const satisfactionLevelOrder = ['Très satisfait', 'Satisfait', 'Neutre', 'Insatisfait', 'Très insatisfait'];
+const satisfactionLevelOrder: SatisfactionLevelLabel[] = ['Satisfait', 'Neutre', 'Insatisfait'];
 const priorityOrder = ['Low', 'Medium', 'High', 'Critical'] as const;
-const satisfactionLevelColors: Record<string, string> = {
-  'Très satisfait': '#a94f25',
+const satisfactionLevelColors: Record<SatisfactionLevelLabel, string> = {
   Satisfait: '#cf7440',
   Neutre: '#a99a88',
   Insatisfait: '#c98258',
-  'Très insatisfait': '#8f4c35',
 };
 const scoreDistributionColors = [
   chartOrangePalette.dark,
@@ -214,12 +213,10 @@ function SatisfactionLevels({
   items: SatisfactionDashboardResponse['predictionDistribution'];
   sourcePopulation: number;
 }) {
-  const styles: Record<string, { color: string; Icon: typeof Smile }> = {
-    'Très satisfait': { color: satisfactionLevelColors['Très satisfait'], Icon: Smile },
+  const styles: Record<SatisfactionLevelLabel, { color: string; Icon: typeof Smile }> = {
     Satisfait: { color: satisfactionLevelColors.Satisfait, Icon: Smile },
     Neutre: { color: satisfactionLevelColors.Neutre, Icon: Meh },
     Insatisfait: { color: satisfactionLevelColors.Insatisfait, Icon: Frown },
-    'Très insatisfait': { color: satisfactionLevelColors['Très insatisfait'], Icon: Frown },
   };
   const orderedItems = [...items].sort((left, right) =>
     satisfactionLevelOrder.indexOf(left.level) - satisfactionLevelOrder.indexOf(right.level),
@@ -240,7 +237,7 @@ function SatisfactionLevels({
     >
       {orderedItems.map((item) => {
         const percentage = (item.count / total) * 100;
-        const { color, Icon } = styles[item.level] ?? styles.Neutre;
+        const { color, Icon } = styles[item.level];
         return (
           <div key={item.level} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border" style={{ backgroundColor: 'var(--theme-elevated)', borderColor: 'var(--theme-border)' }}>
@@ -500,7 +497,7 @@ export default function Satisfaction() {
     };
   }, [dashboard]);
   const matrixRows = useMemo(() => {
-    const rows = ['Très insatisfait', 'Insatisfait', 'Neutre', 'Satisfait', 'Très satisfait'];
+    const rows: SatisfactionLevelLabel[] = ['Insatisfait', 'Neutre', 'Satisfait'];
     const map = new Map<string, number>();
     for (const item of dashboard?.satisfactionByPriority ?? []) {
       map.set(`${item.satisfactionLevel}|${item.priority}`, item.count);
@@ -904,7 +901,7 @@ export default function Satisfaction() {
 
           {selectedTicket && <TicketDetailsOverlay
             ariaLabel="Détails du ticket à risque d'insatisfaction"
-            kicker="SmartTickets · Satisfaction prédite"
+            kicker={<SmartTicketsWordmark>· Satisfaction prédite</SmartTicketsWordmark>}
             title={selectedTicket.ticketReference || `Ticket #${selectedTicket.ticketId}`}
             subtitle={`#${selectedTicket.ticketId} · ${selectedTicket.satisfactionLevel}`}
             badge={<><span className="priority-stamp">RISQUE · {selectedTicket.satisfactionLevel}</span><span className="ticket-priority-caption">Priorité · {formatPriorityLabel(selectedTicket.priority)}</span></>}

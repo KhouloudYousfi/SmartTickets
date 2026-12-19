@@ -180,10 +180,7 @@ export function RegisterForm({ onToggleView }: RegisterFormProps) {
             }}
           />
           <span style={{ fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: 'var(--theme-muted)' }}>
-            J'accepte les{' '}
-            <a href="#" style={{ color: '#F05A28', textDecoration: 'underline' }} onClick={event => event.preventDefault()}>
-              conditions d'utilisation
-            </a>
+            J'accepte les conditions d'utilisation
           </span>
         </label>
         <span className="field-error">{showError('terms') ? 'Vous devez accepter les conditions.' : ''}</span>

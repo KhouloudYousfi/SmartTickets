@@ -1,5 +1,6 @@
 namespace SmartTickets.ML.DTOs;
 
+using SmartTickets.Core.DTOs.Satisfaction;
 using System.Text.Json.Serialization;
 
 /// <summary>
@@ -64,9 +65,36 @@ public class SatisfactionPredictionResponse
 /// </summary>
 public enum NiveauSatisfaction
 {
-    TresInsatisfait,
     Insatisfait,
     Neutre,
     Satisfait,
-    TresSatisfait
+}
+
+public static class SatisfactionLevelClassifier
+{
+    public static NiveauSatisfaction Classify(float score)
+    {
+        if (!float.IsFinite(score) || score < 1f || score > 5f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(score), "Satisfaction score must be finite and between 1 and 5.");
+        }
+
+        if (score < (float)SatisfactionBusinessRules.LowSatisfactionThreshold)
+        {
+            return NiveauSatisfaction.Insatisfait;
+        }
+
+        return score < (float)SatisfactionBusinessRules.SatisfiedSatisfactionThreshold
+            ? NiveauSatisfaction.Neutre
+            : NiveauSatisfaction.Satisfait;
+    }
+
+    public static string ToLabel(float score) =>
+        Classify(score) switch
+        {
+            NiveauSatisfaction.Insatisfait => "Insatisfait",
+            NiveauSatisfaction.Neutre => "Neutre",
+            NiveauSatisfaction.Satisfait => "Satisfait",
+            _ => throw new ArgumentOutOfRangeException(nameof(score))
+        };
 }

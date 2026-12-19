@@ -148,6 +148,59 @@ public sealed class TopsisPrecomputedPredictionTests
             Times.Never);
     }
 
+    [Fact]
+    public async Task RankWithSummaryAsync_UsesSatisfactionScoreWhenSnapshotLabelConflicts()
+    {
+        var sla = new Mock<ISlaPredictionService>(MockBehavior.Strict);
+        var satisfaction = new Mock<ISatisfactionPredictionService>(MockBehavior.Strict);
+        var asOf = DateTime.UtcNow;
+        var service = new TopsisRankingService(
+            sla.Object,
+            satisfaction.Object,
+            new TopsisEngine(NullLogger<TopsisEngine>.Instance),
+            Options.Create(new TopsisWeights()),
+            NullLogger<TopsisRankingService>.Instance);
+        var lowSatisfactionTicket = new Ticket
+        {
+            Id = 902,
+            DateCreation = asOf.AddHours(-12),
+            Priorite = TicketPriority.High,
+            Intervention = new Intervention { DureeEstimeeMinutes = 60 }
+        };
+        var highSatisfactionTicket = new Ticket
+        {
+            Id = 903,
+            DateCreation = asOf.AddHours(-12),
+            Priorite = TicketPriority.High,
+            Intervention = new Intervention { DureeEstimeeMinutes = 60 }
+        };
+        var snapshots = new[]
+        {
+            CreateValidSnapshot(
+                lowSatisfactionTicket.Id,
+                asOf,
+                predictedSatisfaction: 2.4f,
+                predictedSatisfactionLevel: NiveauSatisfaction.Satisfait),
+            CreateValidSnapshot(
+                highSatisfactionTicket.Id,
+                asOf,
+                predictedSatisfaction: 4.2f,
+                predictedSatisfactionLevel: NiveauSatisfaction.Insatisfait)
+        };
+
+        var result = await service.RankWithSummaryAsync(
+            new[] { lowSatisfactionTicket, highSatisfactionTicket },
+            snapshots,
+            topN: 0,
+            asOf,
+            CancellationToken.None);
+
+        Assert.Equal(
+            new[] { lowSatisfactionTicket.Id, highSatisfactionTicket.Id },
+            result.Rankings.Select(ranking => ranking.TicketId));
+        Assert.Equal(2.4d, result.Rankings[0].Satisfaction, precision: 5);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -454,7 +507,7 @@ public sealed class TopsisPrecomputedPredictionTests
             .ReturnsAsync(new SatisfactionPredictionResponse
             {
                 NotePredite = 2.5f,
-                Niveau = NiveauSatisfaction.Insatisfait
+                Niveau = NiveauSatisfaction.Neutre
             });
         var service = new TopsisRankingService(
             sla.Object,
@@ -965,7 +1018,7 @@ public sealed class TopsisPrecomputedPredictionTests
         sla.Setup(m => m.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
             .ReturnsAsync(new SlaPredictionResponse { ProbabiliteDepassement = 0.8f, NiveauRisque = NiveauRisque.Critique });
         satisfaction.Setup(m => m.PredictAtAsync(It.IsAny<Ticket>(), It.IsAny<DateTime>()))
-            .ReturnsAsync(new SatisfactionPredictionResponse { NotePredite = float.PositiveInfinity, Niveau = NiveauSatisfaction.TresSatisfait });
+            .ReturnsAsync(new SatisfactionPredictionResponse { NotePredite = float.PositiveInfinity, Niveau = NiveauSatisfaction.Satisfait });
 
         var service = new TopsisRankingService(
             sla.Object,
@@ -1372,7 +1425,9 @@ public sealed class TopsisPrecomputedPredictionTests
         string satisfactionGenerationId = "satisfaction-generation-4",
         int satisfactionVersion = 4,
         string satisfactionArtifactHash = "satisfaction-artifact",
-        string satisfactionMetadataHash = "satisfaction-metadata") =>
+        string satisfactionMetadataHash = "satisfaction-metadata",
+        float predictedSatisfaction = 3f,
+        NiveauSatisfaction predictedSatisfactionLevel = NiveauSatisfaction.Neutre) =>
         new()
         {
             TicketId = ticketId,
@@ -1385,8 +1440,8 @@ public sealed class TopsisPrecomputedPredictionTests
             SlaModelArtifactHash = slaArtifactHash,
             SlaModelMetadataHash = slaMetadataHash,
             SatisfactionPredictionAvailable = true,
-            PredictedSatisfaction = 3f,
-            PredictedSatisfactionLevel = NiveauSatisfaction.Neutre,
+            PredictedSatisfaction = predictedSatisfaction,
+            PredictedSatisfactionLevel = predictedSatisfactionLevel,
             SatisfactionModelGenerationId = satisfactionGenerationId,
             SatisfactionModelVersion = satisfactionVersion,
             SatisfactionModelArtifactHash = satisfactionArtifactHash,

@@ -2,10 +2,9 @@ import { useState, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { authApi } from '../../api/authApi';
 import { MicrosoftLoginButton } from './MicrosoftLoginButton';
-import { isMicrosoftLoginEnabled } from '../../config/msalConfig';
 
 interface LoginFormProps {
-  onToggleView?: () => void;
+  onToggleView: () => void;
 }
 
 export function LoginForm({ onToggleView }: LoginFormProps) {
@@ -34,6 +33,7 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading || isMicrosoftLoading) return;
+
     setTouched({ email: true, password: true });
     if (!validateEmail(email) || !password.trim()) return;
 
@@ -69,7 +69,7 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
             autoComplete="email"
           />
         </div>
-        <span className="field-error">{emailError ? 'Adresse email invalide.' : ''}</span>
+        <span className="field-error">{emailError ? 'Adresse e-mail invalide.' : ''}</span>
       </div>
 
       {/* Password */}
@@ -123,25 +123,18 @@ export function LoginForm({ onToggleView }: LoginFormProps) {
         <div ref={flashRef} className="btn-flash" />
       </button>
 
-      {isMicrosoftLoginEnabled && (
-        <>
-          <div className="divider-container"><span>OU</span></div>
-          <MicrosoftLoginButton
-            disabled={isLoading}
-            onLoadingChange={setIsMicrosoftLoading}
-          />
-        </>
-      )}
+      <div className="divider-container"><span>OU</span></div>
+      <MicrosoftLoginButton
+        disabled={isLoading}
+        onLoadingChange={setIsMicrosoftLoading}
+      />
 
-      {onToggleView && (
-        <p style={{ textAlign: 'center', fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: 'var(--theme-muted)', margin: 0 }}>
-          Pas encore de compte ?{' '}
-          <button type="button" onClick={onToggleView} style={{ background: 'none', border: 'none', color: '#F05A28', cursor: 'pointer', fontSize: '12px', fontFamily: 'Roboto, sans-serif', padding: 0, textDecoration: 'underline' }}>
-            Créer un compte
-          </button>
-        </p>
-      )}
-
+      <p style={{ textAlign: 'center', fontFamily: 'Roboto, sans-serif', fontSize: '12px', color: 'var(--theme-muted)', margin: 0 }}>
+        Pas encore de compte ?{' '}
+        <button type="button" onClick={onToggleView} style={{ background: 'none', border: 'none', color: '#F05A28', cursor: 'pointer', fontSize: '12px', fontFamily: 'Roboto, sans-serif', padding: 0, textDecoration: 'underline' }}>
+          Créer un compte
+        </button>
+      </p>
     </form>
   );
 }

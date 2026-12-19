@@ -239,6 +239,7 @@ public sealed class RealModelInferenceContractTests
                 MaxHeuresTraitementTicket = 70m,
                 Secteur = "Test"
             },
-            CategorieId = 1
+            CategorieId = 1,
+            Intervention = new Intervention { DureeEstimeeMinutes = 60 }
         };
 }

@@ -176,7 +176,7 @@ public sealed class TopsisRankingService : ITopsisRankingService
                 .Select(snapshot => new SatisfactionPredictionResponse
                 {
                     NotePredite = snapshot.PredictedSatisfaction!.Value,
-                    Niveau = snapshot.PredictedSatisfactionLevel ?? NiveauSatisfaction.Neutre
+                    Niveau = SatisfactionLevelClassifier.Classify(snapshot.PredictedSatisfaction.Value)
                 })
                 .Cast<SatisfactionPredictionResponse?>()
                 .ToList(),

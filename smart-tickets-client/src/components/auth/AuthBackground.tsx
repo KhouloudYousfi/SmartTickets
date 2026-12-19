@@ -1,4 +1,5 @@
 import { ParticleField } from '../common/ParticleField';
+import { PointerHalo } from '../common/PointerHalo';
 
 /**
  * AuthBackground
@@ -15,9 +16,8 @@ export function AuthBackground() {
       <div className="svg-noise" />
       <div className="scanlines" />
       <div className="vignette" />
-      <div className="particles-layer">
-        <ParticleField />
-      </div>
+      <div className="particles-layer"><ParticleField count={78} /></div>
+      <PointerHalo />
     </div>
   );
 }

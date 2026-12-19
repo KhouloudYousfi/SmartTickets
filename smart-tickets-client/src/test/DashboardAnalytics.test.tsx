@@ -174,9 +174,67 @@ describe('AnimatedNumber', () => {
       expect(screen.getByText(/Données à la référence du/)).toBeInTheDocument();
       expect(screen.queryByText(/UTC|Africa\/Tunis|heure de Tunis/)).not.toBeInTheDocument();
       const satisfaction = screen.getByRole('heading', { name: 'Satisfaction historique enregistrée' }).parentElement;
-      expect(satisfaction).toHaveTextContent('période filtrée sur la date de création.');
+      expect(satisfaction).toHaveTextContent('cohorte filtrée sur la date de création.');
       expect(satisfaction).toHaveTextContent('Notes `Ticket.Note` valides (1–5)');
       expect(satisfaction).toHaveTextContent('Aucune note réelle valide (1–5) n’est disponible');
+    });
+
+    it('surfaces data quality warnings returned by the API', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      vi.stubGlobal('IntersectionObserver', class {
+        readonly root = null;
+        readonly rootMargin = '0px';
+        readonly thresholds = [0];
+        constructor(_callback: IntersectionObserverCallback) {}
+        observe(_target: Element) {}
+        unobserve(_target: Element) {}
+        disconnect() {}
+        takeRecords(): IntersectionObserverEntry[] { return []; }
+      });
+      vi.mocked(getAnalyticsDashboard).mockResolvedValue({
+        ...analyticsDashboard,
+        dataQualityWarnings: [{
+          code: 'INVALID_RESOLUTION_ROW',
+          metric: 'CH-06',
+          count: 2,
+          scope: 'current request',
+        }],
+      });
+      render(<DashboardAnalytics />);
+
+      const warning = await screen.findByText('Avertissements sur la qualité des données');
+      expect(warning.parentElement).toHaveAttribute('role', 'status');
+      expect(warning.parentElement).toHaveTextContent('INVALID_RESOLUTION_ROW (CH-06) : 2 · current request');
+    });
+
+    it('explains that the last successful response remains visible after a refresh failure', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      vi.stubGlobal('IntersectionObserver', class {
+        readonly root = null;
+        readonly rootMargin = '0px';
+        readonly thresholds = [0];
+        constructor(_callback: IntersectionObserverCallback) {}
+        observe(_target: Element) {}
+        unobserve(_target: Element) {}
+        disconnect() {}
+        takeRecords(): IntersectionObserverEntry[] { return []; }
+      });
+      vi.mocked(getAnalyticsDashboard).mockClear();
+      vi.mocked(getAnalyticsDashboard)
+        .mockResolvedValueOnce(analyticsDashboard)
+        .mockRejectedValueOnce(new Error('Network unavailable'));
+      render(<DashboardAnalytics />);
+
+      await screen.findByRole('heading', { name: 'Charge des tickets par agent' });
+      fireEvent.change(screen.getByLabelText('Date de début'), { target: { value: '2020-01-01' } });
+
+      expect(await screen.findByText(
+        /Les dernières données valides restent affichées et peuvent ne pas correspondre aux filtres actuellement sélectionnés\./,
+      )).toBeInTheDocument();
+      expect(getAnalyticsDashboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2020-01-01' }),
+        expect.anything(),
+      );
     });
 
     it('places related report donuts on one row with visible legends and filter fields', async () => {

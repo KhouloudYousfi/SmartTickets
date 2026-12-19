@@ -205,6 +205,30 @@ public sealed class AnalyticsReportSummaryTests
         Assert.Equal(1, summary.Sla.TotalEligibleTickets);
     }
 
+    [Fact]
+    public async Task AnalyticsSummary_ConvertsFromOnlyTunisDateToUtcBoundary()
+    {
+        await using var db = CreateContext();
+        var client = new Companies { Id = 1, RaisonSociale = "Boundary client" };
+        db.Companies.Add(client);
+        db.Tickets.AddRange(
+            Ticket(1, client, null, TicketCategory.HelpDeskSupport, TicketPriority.Medium,
+                new DateTime(2026, 3, 1, 22, 59, 59, DateTimeKind.Utc), TicketStatus.Ouvert, null, null),
+            Ticket(2, client, null, TicketCategory.HelpDeskSupport, TicketPriority.Medium,
+                new DateTime(2026, 3, 1, 23, 0, 0, DateTimeKind.Utc), TicketStatus.Ouvert, null, null));
+        await db.SaveChangesAsync();
+
+        var summary = await new ReportDataQueryService(db).GetAnalyticsSummaryAsync(
+            new ReportRequestDto
+            {
+                From = new DateTime(2026, 3, 2),
+                TimeZone = ReportPeriodHelper.DefaultTimeZone
+            },
+            new DateTime(2026, 3, 3, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(1, summary.Contributions.Sum(item => item.Count));
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
