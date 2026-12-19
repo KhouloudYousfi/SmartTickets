@@ -514,11 +514,11 @@ export default function DashboardAnalytics() {
   const kpis = dashboard ? [
     { label: hasPeriod ? 'Tickets créés sur la période' : 'Tickets créés jusqu’à la référence', value: dashboard.kpis.total, icon: Ticket },
     { label: 'Tickets actifs', value: dashboard.kpis.active, icon: Activity },
-    { label: 'Tickets créés puis clôturés', value: dashboard.kpis.closed, icon: CheckCircle2 },
-    { label: 'Taux de clôture des tickets créés', value: dashboard.kpis.closureRate, suffix: '%', icon: Ticket },
+    { label: hasPeriod ? 'Tickets créés sur la période puis clôturés' : 'Tickets créés puis clôturés avant la référence', value: dashboard.kpis.closed, icon: CheckCircle2 },
+    { label: hasPeriod ? 'Taux de clôture de la cohorte créée sur la période' : 'Taux de clôture des tickets créés', value: dashboard.kpis.closureRate, suffix: '%', icon: Ticket },
     { label: 'Tickets actifs non assignés', value: dashboard.kpis.unassignedActive, icon: Users },
     { label: 'Tickets actifs critiques', value: dashboard.kpis.criticalActive, icon: AlertTriangle },
-    { label: 'Temps médian de résolution', value: dashboard.kpis.resolutionMedianMinutes, suffix: ' min', icon: Clock3 },
+    { label: hasPeriod ? 'Temps médian de résolution des tickets créés sur la période' : 'Temps médian de résolution', value: dashboard.kpis.resolutionMedianMinutes, suffix: ' min', icon: Clock3 },
     { label: 'Âge médian des tickets actifs', value: dashboard.kpis.agingMedianDays, suffix: ' j', icon: Activity },
   ] : [];
 
@@ -548,14 +548,17 @@ export default function DashboardAnalytics() {
         </div>
       </header>
 
+      {loading && <p role="status" aria-live="polite" className="text-xs text-gray-400">Actualisation en cours. Les valeurs affichées proviennent de la dernière réponse chargée.</p>}
+
       <section id="analytics-period" aria-labelledby="analytics-period-title" className={`${cardClass} flex flex-wrap items-end gap-3 scroll-mt-24`}>
         <SectionHeading id="analytics-period-title" title="Périmètre temporel" className="basis-full" />
-        <div><span className="mb-2 block text-xs text-gray-500">Période des tendances</span><input aria-label="Date de début" type="date" value={filters.from?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('from', event.target.value || undefined)} className={inputClass} /></div>
+        <div><span className="mb-2 block text-xs text-gray-500">Période des analyses historiques</span><input aria-label="Date de début" type="date" value={filters.from?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('from', event.target.value || undefined)} className={inputClass} /></div>
         <div><span className="mb-2 block text-xs text-gray-500">Jusqu’au</span><input aria-label="Date de fin" type="date" value={filters.to?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('to', event.target.value || undefined)} className={inputClass} /></div>
-        <p className="basis-full text-xs text-gray-500">Les tendances sont affichées par mois sur les 12 derniers mois jusqu’au mois courant. Le curseur permet de réduire la plage ou de la déplacer vers les mois précédents.</p>
+        <p className="basis-full text-xs text-gray-500">La période filtre les événements des tendances par leur date d’événement et les cohortes historiques (SLA, satisfaction, contributions) par date de création. Les tickets actifs et la répartition actuelle restent des instantanés à la référence. Le curseur réduit ou déplace la plage visible des graphiques.</p>
       </section>
 
-      {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">{error}</div>}
+      {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">{error} Les dernières données valides restent affichées et peuvent ne pas correspondre aux filtres actuellement sélectionnés.</div>}
+      {dashboard.dataQualityWarnings.length > 0 && <div role="status" className="rounded-xl border border-[#7c2d12] bg-[#24130c] p-4 text-sm text-[#f97316]"><p className="font-semibold">Avertissements sur la qualité des données</p><p>Certaines lignes ou agrégations sont limitées par les anomalies détectées par l’API.</p><ul className="mt-2 list-disc space-y-1 pl-5">{dashboard.dataQualityWarnings.map((warning) => <li key={`${warning.code}-${warning.metric}-${warning.scope}`}>{warning.code} ({warning.metric}) : {warning.count} · {warning.scope}</li>)}</ul></div>}
 
       <section id="analytics-kpis" aria-labelledby="analytics-kpis-title" className="scroll-mt-24">
         <SectionHeading id="analytics-kpis-title" title="Synthèse du portefeuille" className="mb-3" />
@@ -596,7 +599,7 @@ export default function DashboardAnalytics() {
           {report && <ScrollReveal className="h-full">
             <div className={`${cardClass} dashboard-chart-card h-full`}>
               <h2 className="font-semibold text-white">Contribution des catégories</h2>
-              <p className="text-xs text-gray-500">Quelles catégories expliquent la majorité du volume ?</p>
+              <p className="text-xs text-gray-500">Tickets créés dans le périmètre historique sélectionné : quelles catégories expliquent la majorité du volume ?</p>
               <div className="dashboard-chart-plot mt-3">
                 <ViewportChart><Chart
                   type="bar"
@@ -618,7 +621,7 @@ export default function DashboardAnalytics() {
           <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <div id="analytics-real-sla" className={`${cardClass} dashboard-chart-card scroll-mt-24`}>
               <h2 className="text-base font-semibold text-white">SLA réel</h2>
-              <p className="text-sm text-gray-300">Quelle proportion des tickets éligibles respecte le SLA ?</p>
+              <p className="text-sm text-gray-300">Résultats SLA historiques des tickets éligibles de la cohorte créée dans le périmètre sélectionné : quelle proportion respecte le SLA ?</p>
               <div className="mt-3 flex flex-1 flex-col items-center justify-center gap-3">
                 <div className="h-[220px] w-full max-w-[420px]">
                   <ViewportDonut><Doughnut data={realSlaData} options={reportDonutOptions} updateMode="none" /></ViewportDonut>
@@ -632,7 +635,7 @@ export default function DashboardAnalytics() {
             </div>
             <div id="analytics-real-satisfaction" className={`${cardClass} dashboard-chart-card scroll-mt-24`}>
               <h2 className="text-base font-semibold text-white">Satisfaction historique enregistrée</h2>
-              <p className="text-sm text-gray-300">Notes `Ticket.Note` valides (1–5) de tickets clôturés; période filtrée sur la date de création. Données du projet potentiellement synthétiques.</p>
+              <p className="text-sm text-gray-300">Notes `Ticket.Note` valides (1–5) de tickets clôturés; cohorte filtrée sur la date de création. Données du projet potentiellement synthétiques.</p>
               <div className="mt-3 flex flex-1 flex-col items-center justify-center gap-3">
                 {report.satisfaction.real.noteCount > 0 && report.satisfaction.real.distribution.length > 0
                   ? <div className="h-[220px] w-full max-w-[420px]"><ViewportDonut><Doughnut data={realSatisfactionData} options={reportDonutOptions} updateMode="none" /></ViewportDonut></div>
@@ -652,7 +655,7 @@ export default function DashboardAnalytics() {
 
         <section id="analytics-active-portfolio" aria-labelledby="analytics-active-portfolio-title" className="scroll-mt-24 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <SectionHeading id="analytics-active-portfolio-title" title="Surveillance du portefeuille actif" className="col-span-full" />
-        <ScrollReveal className="h-full"><div id="analytics-active-tickets" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><ViewportTrigger onVisible={() => setRangeVisible(true)} /><h2 className="font-semibold text-white">Ancienneté des tickets actifs</h2><p className="mb-3 text-xs text-gray-500">Depuis combien de temps les tickets actuellement actifs sont-ils ouverts ?</p><div className="relative mt-10 h-16 rounded-full bg-white/10"><div className="absolute inset-y-0 left-0 rounded-full bg-primary/50 transition-[width] duration-900 ease-out motion-reduce:transition-none" style={{ width: `${rangeVisible ? Math.min((dashboard.aging.p95Days ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} />{agingMarkers.map(([label, value]) => <div key={label} className="absolute top-0 h-full border-l-2 border-white/80 transition-[left] duration-700 motion-reduce:transition-none" style={{ left: `${rangeVisible ? Math.min(Number(value ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} title={`${label} : ${formatValue(value, ' jours')}`}><span className="absolute -top-7 -translate-x-1/2 whitespace-nowrap text-[10px] text-gray-300">{label}</span><span className="absolute top-full mt-2 -translate-x-1/2 text-xs text-white">{formatValue(value)}</span></div>)}</div><p className="mt-10 text-xs text-gray-500">{dashboard.aging.count} tickets actifs : minimum {formatValue(dashboard.aging.minDays, ' jours')}, médiane {formatValue(dashboard.aging.medianDays, ' jours')}, P75 {formatValue(dashboard.aging.p75Days, ' jours')}, P95 {formatValue(dashboard.aging.p95Days, ' jours')}, maximum {formatValue(dashboard.aging.maxDays, ' jours')}.</p></div></ScrollReveal>
+        <ScrollReveal className="h-full"><div id="analytics-active-tickets" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><ViewportTrigger onVisible={() => setRangeVisible(true)} /><h2 className="font-semibold text-white">Ancienneté des tickets actifs</h2><p className="mb-3 text-xs text-gray-500">Depuis combien de temps les tickets actuellement actifs sont-ils ouverts ?</p><div className="relative mt-10 h-16 rounded-full bg-white/10"><div className="absolute inset-y-0 left-0 rounded-full bg-primary/50 transition-[width] duration-900 ease-out motion-reduce:transition-none" style={{ width: `${rangeVisible ? Math.min((dashboard.aging.p95Days ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} />{agingMarkers.map(([label, value]) => <div key={label} className="absolute top-0 h-full border-l-2 border-primary/70 transition-[left] duration-700 motion-reduce:transition-none" style={{ left: `${rangeVisible ? Math.min(Number(value ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} title={`${label} : ${formatValue(value, ' jours')}`}><span className="absolute -top-7 -translate-x-1/2 whitespace-nowrap text-[10px] text-gray-300">{label}</span><span className="absolute top-full mt-2 -translate-x-1/2 text-xs text-white">{formatValue(value)}</span></div>)}</div><p className="mt-10 text-xs text-gray-500">{dashboard.aging.count} tickets actifs : minimum {formatValue(dashboard.aging.minDays, ' jours')}, médiane {formatValue(dashboard.aging.medianDays, ' jours')}, P75 {formatValue(dashboard.aging.p75Days, ' jours')}, P95 {formatValue(dashboard.aging.p95Days, ' jours')}, maximum {formatValue(dashboard.aging.maxDays, ' jours')}.</p></div></ScrollReveal>
 
         <ScrollReveal className="h-full"><div id="analytics-clients" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-semibold text-white">Principaux clients par nombre de tickets actifs</h2><p className="text-xs text-gray-500">Quels clients concentrent le plus de tickets actifs ?</p></div><label className="text-xs text-gray-400">Top N <input aria-label="Top N clients" type="number" min="1" max="100" value={filters.topN ?? 5} onChange={(event) => updateFilter('topN', Math.max(1, Number(event.target.value) || 1))} className={`${inputClass} ml-2 w-20`} /></label></div><div className="dashboard-chart-plot mt-3"><ViewportChart><Bar data={clientsData} options={horizontalChartOptions} updateMode="none" /></ViewportChart></div></div></ScrollReveal>
         </section>

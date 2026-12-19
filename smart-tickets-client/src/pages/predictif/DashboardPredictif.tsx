@@ -8,7 +8,7 @@ import { AlertTriangle, Award, Building2, CheckCircle2, CircleDot, Gauge, Refres
 import { predictionsApi } from '../../api/predictionsApi';
 import { apiErrorMessage } from '../../api/apiErrorMessage';
 import type {
-  ModelTrainingSummaryDTO, PredictiveSatisfactionTicketDTO,
+  ModelTrainingSummaryDTO, PredictiveSatisfactionTicketDTO, SatisfactionLevelLabel,
   PredictiveSlaTicketDTO, RankingResponse, UnrankedTicketResponse,
 } from '../../types/predictions';
 import { donutSelectionPlugin, sharedDonutOptions } from '../../components/analytics/chartPlugins';
@@ -20,6 +20,7 @@ import { formatPriorityLabel } from '../../utils/ticketLabels';
 import { formatDateTimeInTimeZone } from '../../utils/dateFormatting';
 import ClickableTicketTableRow from '../../components/tickets/ClickableTicketTableRow';
 import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '../../components/tickets/TicketDetailsOverlay';
+import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LineElement, LinearScale, PointElement, RadialLinearScale, Tooltip, donutSelectionPlugin);
 
@@ -33,12 +34,10 @@ const riskDistributionColors = [
   chartOrangePalette.dark,
   '#5f1f0b',
 ] as const;
-const satisfactionDistributionColorByLabel: Record<string, string> = {
-  'Très satisfait': chartOrangePalette.secondary,
+const satisfactionDistributionColorByLabel: Record<SatisfactionLevelLabel, string> = {
   Satisfait: chartOrangePalette.primary,
   Neutre: chartOrangePalette.light,
   Insatisfait: chartOrangePalette.deep,
-  'Très insatisfait': chartOrangePalette.dark,
 };
 const cardClass = 'glass-panel p-5';
 const donutOptions = sharedDonutOptions;
@@ -116,7 +115,7 @@ function SlaTable({ items }: { items: PredictiveSlaTicketDTO[] }) {
     ])} />
     {selected && <TicketDetailsOverlay
       ariaLabel="Détails du ticket à risque SLA"
-      kicker="SmartTickets · Analyse du risque SLA"
+      kicker={<SmartTicketsWordmark>· Analyse du risque SLA</SmartTicketsWordmark>}
       title={selected.titreTicket || `Ticket #${selected.ticketId}`}
       subtitle={`#${selected.ticketId} · Rang SLA #${selected.rank}`}
       badge={<><span className="priority-stamp">{selected.slaAlreadyOverdue ? 'ÉCHÉANCE DÉPASSÉE' : `RISQUE · ${selected.niveauRisque ?? 'N/A'}`}</span><span className="ticket-priority-caption">Évaluation SLA</span></>}
@@ -152,7 +151,7 @@ function SatisfactionTable({ items }: { items: PredictiveSatisfactionTicketDTO[]
     ])} />
     {selected && <TicketDetailsOverlay
       ariaLabel="Détails du ticket à risque d'insatisfaction"
-      kicker="SmartTickets · Satisfaction prédite"
+      kicker={<SmartTicketsWordmark>· Satisfaction prédite</SmartTicketsWordmark>}
       title={selected.titreTicket || `Ticket #${selected.ticketId}`}
       subtitle={`#${selected.ticketId} · Rang de risque #${selected.rank}`}
       badge={<><span className="priority-stamp">SATISFACTION · {selected.niveauSatisfaction}</span><span className="ticket-priority-caption">Estimation du modèle</span></>}
@@ -207,7 +206,7 @@ function TopsisTable({ items, unrankedItems }: { items: RankingResponse[]; unran
     />}
     {selected && <TicketDetailsOverlay
       ariaLabel="Détails du ticket priorisé"
-      kicker="SmartTickets · Reçu de priorisation"
+      kicker={<SmartTicketsWordmark>· Reçu de priorisation</SmartTicketsWordmark>}
       title={selected.titreTicket || 'Ticket sans titre'}
       subtitle={`${selected.reference || `#${selected.ticketId}`} · Rang TOPSIS #${selected.rank}`}
       badge={<><span className="priority-stamp">PRIORITÉ · {formatPriorityLabel(selected.priorite)}</span><span className="ticket-priority-caption">Priorité métier</span></>}
@@ -254,7 +253,7 @@ export default function DashboardPredictif() {
 
     return {
       riskData: { labels: dashboard.slaDistribution.map((item) => item.label), datasets: [{ data: dashboard.slaDistribution.map((item) => item.count), backgroundColor: dashboard.slaDistribution.map((_, index) => riskDistributionColors[index % riskDistributionColors.length]), borderColor: '#141414', borderWidth: 2, hoverOffset: 12 }] },
-      satisfactionData: { labels: dashboard.satisfactionDistribution.map((item) => item.label), datasets: [{ data: dashboard.satisfactionDistribution.map((item) => item.count), backgroundColor: dashboard.satisfactionDistribution.map((item, index) => satisfactionDistributionColorByLabel[item.label] ?? riskDistributionColors[index % riskDistributionColors.length]), borderColor: '#141414', borderWidth: 2, hoverOffset: 12 }] },
+      satisfactionData: { labels: dashboard.satisfactionDistribution.map((item) => item.label), datasets: [{ data: dashboard.satisfactionDistribution.map((item) => item.count), backgroundColor: dashboard.satisfactionDistribution.map((item) => satisfactionDistributionColorByLabel[item.label]), borderColor: '#141414', borderWidth: 2, hoverOffset: 12 }] },
       agentRiskData: (() => {
         const items = [...dashboard.agentRiskAggregations]
           .sort((left, right) => (right.slaExposureRate ?? 0) - (left.slaExposureRate ?? 0) || left.agentName.localeCompare(right.agentName))
@@ -358,7 +357,7 @@ export default function DashboardPredictif() {
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
           <ChartCard id="predictive-satisfaction-distribution" title="Distribution des niveaux de satisfaction prédits" subtitle="Quel niveau est le plus souvent prédit ?">{satisfactionDistributionTotal > 0 ? <ViewportChart><div className="h-full w-full" data-testid="dashboard-satisfaction-chart-data" data-total={satisfactionDistributionTotal} data-source-count={population.satisfactionPredictionsSucceeded} data-label-count={satisfactionData.labels.length} data-value-count={satisfactionData.datasets[0].data.length} data-labels={satisfactionData.labels.join('|')} data-values={satisfactionData.datasets[0].data.join(',')}><Doughnut data={satisfactionData} options={donutOptions} updateMode="none" /></div></ViewportChart> : <EmptyState text="Aucune prédiction de satisfaction disponible." />}</ChartCard>
           <ChartCard id="predictive-satisfaction-category" title="Satisfaction moyenne prédite par catégorie" subtitle="Moyenne des scores ML prédits, non des notes enregistrées." smallSample={dashboard.categorySatisfactionAggregations.some((item) => item.isSmallSample)}>{dashboard.categorySatisfactionAggregations.length ? <ViewportChart><Line data={categorySatisfactionData} options={categorySatisfactionOptions} updateMode="none" /></ViewportChart> : <EmptyState />}</ChartCard>
-          <div className="xl:col-span-2"><ChartCard id="predictive-satisfaction-agent" title="Taux d'insatisfaction prédit par agent" subtitle="Part des prédictions de score inférieur à 3 parmi les tickets évalués par agent." controls={<label className="text-xs text-gray-400">Top N <input aria-label="Top N satisfaction prédite par agent" type="number" min="1" max="100" value={agentTopN} onChange={(event) => setAgentTopN(Math.min(100, Math.max(1, Number(event.target.value) || 1)))} className="ml-1 w-16 rounded-lg border border-white/10 bg-[#101010] px-2 py-1 text-sm text-white focus:border-orange-500 focus:outline-none" /></label>}>{agentSatisfactionData.labels.length ? <div data-testid="predictive-agent-satisfaction-chart" data-labels={agentSatisfactionData.labels.join('|')} style={{ minWidth: `${Math.max(300, agentSatisfactionData.labels.length * 52)}px`, height: '100%' }}><ViewportChart><Bar data={agentSatisfactionData} options={agentSatisfactionOptions} updateMode="none" /></ViewportChart></div> : <EmptyState />}</ChartCard></div>
+          <div className="xl:col-span-2"><ChartCard id="predictive-satisfaction-agent" title="Taux d'insatisfaction prédit par agent" subtitle="Part des prédictions de score inférieur à 2,5 parmi les tickets évalués par agent." controls={<label className="text-xs text-gray-400">Top N <input aria-label="Top N satisfaction prédite par agent" type="number" min="1" max="100" value={agentTopN} onChange={(event) => setAgentTopN(Math.min(100, Math.max(1, Number(event.target.value) || 1)))} className="ml-1 w-16 rounded-lg border border-white/10 bg-[#101010] px-2 py-1 text-sm text-white focus:border-orange-500 focus:outline-none" /></label>}>{agentSatisfactionData.labels.length ? <div data-testid="predictive-agent-satisfaction-chart" data-labels={agentSatisfactionData.labels.join('|')} style={{ minWidth: `${Math.max(300, agentSatisfactionData.labels.length * 52)}px`, height: '100%' }}><ViewportChart><Bar data={agentSatisfactionData} options={agentSatisfactionOptions} updateMode="none" /></ViewportChart></div> : <EmptyState />}</ChartCard></div>
         </div>
       </section>
       <section id="predictive-cross-risk-group" aria-labelledby="predictive-cross-risk-title">

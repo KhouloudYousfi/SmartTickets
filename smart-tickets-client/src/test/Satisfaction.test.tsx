@@ -54,17 +54,15 @@ const dashboard: SatisfactionDashboardResponse = {
   failedPredictions: 0,
   predictionPopulationCount: 2,
   predictionDistribution: [
-    { level: 'Très insatisfait', count: 0, percentage: 0 },
     { level: 'Insatisfait', count: 1, percentage: 50 },
-    { level: 'Neutre', count: 1, percentage: 50 },
-    { level: 'Satisfait', count: 0, percentage: 0 },
-    { level: 'Très satisfait', count: 0, percentage: 0 },
+    { level: 'Neutre', count: 0, percentage: 0 },
+    { level: 'Satisfait', count: 1, percentage: 50 },
   ],
   riskTicketCount: 1,
   isPartialResult: false,
   kpis: {
     ticketsAnalyzed: 2,
-    averagePredictedSatisfaction: 3.5,
+    averagePredictedSatisfaction: 2.995,
     lowSatisfactionTickets: 1,
     lowSatisfactionRate: 0.5,
     atRiskTickets: 1,
@@ -72,29 +70,26 @@ const dashboard: SatisfactionDashboardResponse = {
     trend: 'InsufficientData',
   },
   distribution: [
-    { level: 'Très insatisfait', count: 0, percentage: 0 },
     { level: 'Insatisfait', count: 1, percentage: 50 },
-    { level: 'Neutre', count: 1, percentage: 50 },
-    { level: 'Satisfait', count: 0, percentage: 0 },
-    { level: 'Très satisfait', count: 0, percentage: 0 },
+    { level: 'Neutre', count: 0, percentage: 0 },
+    { level: 'Satisfait', count: 1, percentage: 50 },
   ],
-  byCategory: [{ name: 'Infrastructure', analyzedTickets: 2, averagePredictedSatisfaction: 3.5, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
-  byAgent: [{ name: 'Non assigné', analyzedTickets: 2, averagePredictedSatisfaction: 3.5, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
+  byCategory: [{ name: 'Infrastructure', analyzedTickets: 2, averagePredictedSatisfaction: 2.995, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
+  byAgent: [{ name: 'Non assigné', analyzedTickets: 2, averagePredictedSatisfaction: 2.995, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
   trendPoints: [],
-  scoreDistribution: [{ label: '[2.5,3.0)', count: 1, percentage: 50 }, { label: '[3.0,3.5)', count: 1, percentage: 50 }],
+  scoreDistribution: [{ label: '[2.0,2.5)', count: 1, percentage: 50 }, { label: '[3.5,4.0)', count: 1, percentage: 50 }],
   scoreDiagnostics: {
     predictionCount: 2,
     rawScoreCount: 2,
-    minimumRawScore: 2.5,
+    minimumRawScore: 2.49,
     maximumRawScore: 3.5,
-    meanRawScore: 3,
-    minimumDisplayedScore: 2.5,
+    meanRawScore: 2.995,
+    minimumDisplayedScore: 2.49,
     maximumDisplayedScore: 3.5,
-    meanDisplayedScore: 3,
-    countBelow3: 1,
-    count3ToLessThan4: 1,
-    count4ToLessThan5: 0,
-    countAtLeast5: 0,
+    meanDisplayedScore: 2.995,
+    countBelow2_5: 1,
+    count2_5ToLessThan3_5: 0,
+    countAtLeast3_5: 1,
   },
   clientTrends: {
     previousPeriodStart: '2026-05',
@@ -106,7 +101,7 @@ const dashboard: SatisfactionDashboardResponse = {
       { clientId: 2, clientName: 'Client Beta', previousAverage: 3.5, previousNoteCount: 10, recentAverage: 4.2, recentNoteCount: 9, changeInAverage: 0.7 },
     ],
   },
-  satisfactionByPriority: ['Très insatisfait', 'Insatisfait', 'Neutre', 'Satisfait', 'Très satisfait'].flatMap((satisfactionLevel) =>
+  satisfactionByPriority: (['Insatisfait', 'Neutre', 'Satisfait'] as const).flatMap((satisfactionLevel) =>
     ['Low', 'Medium', 'High', 'Critical'].map((priority) => ({
       satisfactionLevel,
       priority,
@@ -116,7 +111,7 @@ const dashboard: SatisfactionDashboardResponse = {
     })),
   ),
   riskTickets: {
-    items: [{ ticketId: 1, ticketReference: 'Network outage', date: null, client: 'Client', category: 'Infrastructure', agent: 'Non assigné', priority: 'High', predictedSatisfaction: 2.5, satisfactionLevel: 'Insatisfait', threshold: 3, distanceToThreshold: -0.5, actualSatisfaction: null }],
+    items: [{ ticketId: 1, ticketReference: 'Network outage', date: null, client: 'Client', category: 'Infrastructure', agent: 'Non assigné', priority: 'High', predictedSatisfaction: 2.49, satisfactionLevel: 'Insatisfait', threshold: 2.5, distanceToThreshold: -0.01, actualSatisfaction: null }],
     totalCount: 1,
     page: 1,
     pageSize: 20,
@@ -187,11 +182,11 @@ describe('Satisfaction', () => {
       expect(screen.getAllByText(title).length).toBeGreaterThan(0);
     }
     const scoreChartData = await screen.findByTestId('satisfaction-score-chart-data');
-    expect(scoreChartData).toHaveAttribute('data-labels', '[2.5,3.0)|[3.0,3.5)');
+    expect(scoreChartData).toHaveAttribute('data-labels', '[2.0,2.5)|[3.5,4.0)');
     expect(scoreChartData).toHaveAttribute('data-values', '1,1');
     expect(scoreChartData).toHaveAttribute('data-total', '2');
     const scoreChart = scoreChartData.querySelector('[data-testid="doughnut-chart"]');
-    expect(scoreChart).toHaveAttribute('data-labels', '[2.5,3.0)|[3.0,3.5)');
+    expect(scoreChart).toHaveAttribute('data-labels', '[2.0,2.5)|[3.5,4.0)');
     expect(scoreChart).toHaveAttribute('data-values', '1,1');
     const agentCard = screen.getByRole('heading', { name: 'Satisfaction prédite par agent' }).closest('section');
     expect(agentCard?.querySelector('.dashboard-chart-plot')).toBeInTheDocument();
@@ -237,7 +232,7 @@ describe('Satisfaction', () => {
     expect(clientTrendChart).toHaveAttribute('data-labels', 'Client Beta|Client Alpha');
     expect(clientTrendChart).toHaveAttribute('data-values', '0.7,-0.4');
     expect(clientTrendChart).toHaveAttribute('data-colors', '#f05a28,#7c2d12');
-    expect(screen.getAllByText('Très satisfait').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Satisfait').length).toBeGreaterThan(0);
   });
 
   it('explains when no client has enough recorded notes for the comparison', async () => {
@@ -266,7 +261,7 @@ describe('Satisfaction', () => {
     expect(dialog).toHaveTextContent('Insatisfait');
     expect(dialog).toHaveTextContent('Note réellement enregistrée');
     expect(dialog).toHaveTextContent('Seuil de satisfaction');
-    expect(screen.getByRole('progressbar', { name: 'Satisfaction prédite' })).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByRole('progressbar', { name: 'Satisfaction prédite' })).toHaveAttribute('aria-valuenow', '49.8');
   });
 
   it('limits the agent satisfaction chart to the selected top N while keeping its card height fixed', async () => {
@@ -308,20 +303,16 @@ describe('Satisfaction', () => {
         atRiskTickets: 1,
       },
       distribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
         { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
-        { level: 'Satisfait', count: 200, percentage: 200 * 100 / 430 },
-        { level: 'Très satisfait', count: 129, percentage: 129 * 100 / 430 },
+        { level: 'Satisfait', count: 329, percentage: 329 * 100 / 430 },
       ],
       predictionDistribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
         { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
-        { level: 'Satisfait', count: 200, percentage: 200 * 100 / 430 },
-        { level: 'Très satisfait', count: 129, percentage: 129 * 100 / 430 },
+        { level: 'Satisfait', count: 329, percentage: 329 * 100 / 430 },
       ],
-      scoreDiagnostics: { ...dashboard.scoreDiagnostics, predictionCount: 430, rawScoreCount: 430, countBelow3: 1, count3ToLessThan4: 100, count4ToLessThan5: 329 },
+      scoreDiagnostics: { ...dashboard.scoreDiagnostics, predictionCount: 430, rawScoreCount: 430, countBelow2_5: 1, count2_5ToLessThan3_5: 100, countAtLeast3_5: 329 },
       scoreDistribution: Array.from({ length: 8 }, (_, index) => ({
         label: `bucket-${index}`,
         count: index === 0 ? 430 : 0,
@@ -342,20 +333,18 @@ describe('Satisfaction', () => {
     expect(population).toHaveAttribute('data-predictions', '430');
     expect(population).toHaveAttribute('data-risk-tickets', '1');
     expect(population).toHaveAttribute('data-distribution-total', '430');
-    expect(population).toHaveAttribute('data-distribution-label-count', '5');
-    expect(population).toHaveAttribute('data-distribution-values', '129,200,100,1,0');
+    expect(population).toHaveAttribute('data-distribution-label-count', '3');
+    expect(population).toHaveAttribute('data-distribution-values', '329,100,1');
     const distributionChart = await screen.findByTestId('satisfaction-distribution-data');
     expect(distributionChart).toHaveAttribute('data-source-population', '430');
     expect(distributionChart).toHaveAttribute('data-total', '430');
-    expect(distributionChart).toHaveAttribute('data-label-count', '5');
-    expect(distributionChart).toHaveAttribute('data-value-count', '5');
+    expect(distributionChart).toHaveAttribute('data-label-count', '3');
+    expect(distributionChart).toHaveAttribute('data-value-count', '3');
     expect((distributionChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(430);
     const levelBars = distributionChart.querySelectorAll('.mt-1.h-3 > div');
-    expect(levelBars[0]).toHaveStyle({ backgroundColor: 'rgb(169, 79, 37)' });
-    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(207, 116, 64)' });
-    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(169, 154, 136)' });
-    expect(levelBars[3]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
-    expect(levelBars[4]).toHaveStyle({ backgroundColor: 'rgb(143, 76, 53)' });
+    expect(levelBars[0]).toHaveStyle({ backgroundColor: 'rgb(207, 116, 64)' });
+    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(169, 154, 136)' });
+    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
     expect(population).toHaveAttribute('data-score-bin-total', '430');
     expect(population).toHaveAttribute('data-score-label-count', '8');
     expect(population).toHaveAttribute('data-score-bin-values', '430,0,0,0,0,0,0,0');
@@ -368,7 +357,7 @@ describe('Satisfaction', () => {
     const contract = buildSatisfactionDashboardDataContract(allPredictions);
     expect(contract.isConsistent).toBe(true);
     expect(buildSatisfactionDistributionData(allPredictions.distribution)).toMatchObject({
-      labels: ['Très insatisfait', 'Insatisfait', 'Neutre', 'Satisfait', 'Très satisfait'],
+      labels: ['Insatisfait', 'Neutre', 'Satisfait'],
       total: 430,
     });
     expect(buildSatisfactionScoreData(allPredictions.scoreDistribution).total).toBe(430);
@@ -380,24 +369,21 @@ describe('Satisfaction', () => {
       riskTicketCount: 0,
       kpis: { ...dashboard.kpis, lowSatisfactionTickets: 0, lowSatisfactionRate: 0, atRiskTickets: 0 },
       predictionDistribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 0, percentage: 0 },
         { level: 'Neutre', count: 2, percentage: 100 },
         { level: 'Satisfait', count: 0, percentage: 0 },
-        { level: 'Très satisfait', count: 0, percentage: 0 },
       ],
       distribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 0, percentage: 0 },
         { level: 'Neutre', count: 2, percentage: 100 },
         { level: 'Satisfait', count: 0, percentage: 0 },
-        { level: 'Très satisfait', count: 0, percentage: 0 },
       ],
       scoreDistribution: [{ label: '[3.0,3.5)', count: 2, percentage: 100 }],
       scoreDiagnostics: {
         ...dashboard.scoreDiagnostics,
-        countBelow3: 0,
-        count3ToLessThan4: 2,
+        countBelow2_5: 0,
+        count2_5ToLessThan3_5: 2,
+        countAtLeast3_5: 0,
       },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
     });
@@ -415,14 +401,12 @@ describe('Satisfaction', () => {
       riskTicketCount: 0,
       kpis: { ...dashboard.kpis, ticketsAnalyzed: 2, lowSatisfactionTickets: 0, atRiskTickets: 0 },
       predictionDistribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 0, percentage: 0 },
         { level: 'Neutre', count: 2, percentage: 100 },
         { level: 'Satisfait', count: 0, percentage: 0 },
-        { level: 'Très satisfait', count: 0, percentage: 0 },
       ],
       scoreDistribution: [{ label: '[3.0,3.5)', count: 2, percentage: 100 }],
-      scoreDiagnostics: { ...dashboard.scoreDiagnostics, countBelow3: 0, count3ToLessThan4: 2 },
+      scoreDiagnostics: { ...dashboard.scoreDiagnostics, countBelow2_5: 0, count2_5ToLessThan3_5: 2, countAtLeast3_5: 0 },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
     }).isConsistent).toBe(true);
   });
@@ -442,10 +426,9 @@ describe('Satisfaction', () => {
         ...dashboard.scoreDiagnostics,
         predictionCount: 0,
         rawScoreCount: 0,
-        countBelow3: 0,
-        count3ToLessThan4: 0,
-        count4ToLessThan5: 0,
-        countAtLeast5: 0,
+        countBelow2_5: 0,
+        count2_5ToLessThan3_5: 0,
+        countAtLeast3_5: 0,
       },
       kpis: { ...dashboard.kpis, ticketsAnalyzed: 0, lowSatisfactionTickets: 0, atRiskTickets: 0 },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
@@ -460,12 +443,12 @@ describe('Satisfaction', () => {
   it('updates the explanatory text when a priority heatmap cell is selected', async () => {
     vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue({
       ...dashboard,
-      satisfactionByPriority: [{ satisfactionLevel: 'Très satisfait', priority: 'Low', count: 3 }],
+      satisfactionByPriority: [{ satisfactionLevel: 'Satisfait', priority: 'Low', count: 3 }],
     });
     render(<Satisfaction />);
     await screen.findByText('Satisfaction prédite × priorité');
-    fireEvent.click(screen.getByRole('button', { name: 'Très satisfait, Faible: 3' }));
-    expect(screen.getByText('Sélection : Très satisfait · Faible — 3 ticket(s).')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Satisfait, Faible: 3' }));
+    expect(screen.getByText('Sélection : Satisfait · Faible — 3 ticket(s).')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Relief' })).not.toBeInTheDocument();
   });
 
@@ -552,8 +535,9 @@ describe('Satisfaction', () => {
         rawScoreCount: 20,
         meanRawScore: 2.95,
         meanDisplayedScore: 2.95,
-        countBelow3: 11,
-        count3ToLessThan4: 9,
+        countBelow2_5: 11,
+        count2_5ToLessThan3_5: 9,
+        countAtLeast3_5: 0,
       },
       riskTickets: {
         items: riskItems.slice(0, 10),
@@ -613,26 +597,23 @@ describe('Satisfaction', () => {
       predictionPopulationCount: 11,
       riskTicketCount: 11,
       predictionDistribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 11, percentage: 100 },
         { level: 'Neutre', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
-        { level: 'Très satisfait', count: 0, percentage: 0 },
       ],
       distribution: [
-        { level: 'Très insatisfait', count: 0, percentage: 0 },
         { level: 'Insatisfait', count: 11, percentage: 100 },
         { level: 'Neutre', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
-        { level: 'Très satisfait', count: 0, percentage: 0 },
       ],
-      scoreDistribution: [{ label: '[2.5,3.0)', count: 11, percentage: 100 }],
+      scoreDistribution: [{ label: '[2.0,2.5)', count: 11, percentage: 100 }],
       scoreDiagnostics: {
         ...dashboard.scoreDiagnostics,
         predictionCount: 11,
         rawScoreCount: 11,
-        countBelow3: 11,
-        count3ToLessThan4: 0,
+        countBelow2_5: 11,
+        count2_5ToLessThan3_5: 0,
+        countAtLeast3_5: 0,
       },
       kpis: {
         ...dashboard.kpis,

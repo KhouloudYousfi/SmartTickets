@@ -1,4 +1,5 @@
 using SmartTickets.ML.DTOs;
+using SmartTickets.Core.DTOs.Satisfaction;
 
 namespace SmartTickets.Infrastructure.Services;
 
@@ -15,7 +16,7 @@ public sealed class PredictiveDashboardAggregationService
         ["Faible", "Modéré", "Élevé", "Critique"];
 
     private static readonly string[] SatisfactionLabels =
-        ["Très insatisfait", "Insatisfait", "Neutre", "Satisfait", "Très satisfait"];
+        ["Insatisfait", "Neutre", "Satisfait"];
 
     private static readonly string[] UrgencyLabels =
         ["Échéance passée", "< 1h", "1–2h", "2–4h", "4–8h", "> 8h"];
@@ -76,7 +77,7 @@ public sealed class PredictiveDashboardAggregationService
                 ? null
                 : satisfactionSnapshots.Average(snapshot => snapshot.PredictedSatisfaction!.Value),
             PredictedUnfavorableSatisfaction = satisfactionSnapshots.Count(snapshot =>
-                snapshot.PredictedSatisfaction!.Value < 3),
+                snapshot.PredictedSatisfaction!.Value < SatisfactionBusinessRules.LowSatisfactionThreshold),
             CombinedPredictionCoverage = population.CombinedCoverage
         };
 
@@ -122,7 +123,7 @@ public sealed class PredictiveDashboardAggregationService
             .Select(label =>
             {
                 var count = snapshots.Count(snapshot =>
-                    snapshot.PredictedSatisfactionLevel?.ToString() == ToSatisfactionEnumLabel(label));
+                    snapshot.PredictedSatisfactionLevel?.ToString() == label);
                 return new PredictionDistributionDTO
                 {
                     Label = label,
@@ -361,7 +362,7 @@ public sealed class PredictiveDashboardAggregationService
         snapshot.SlaRiskLevel == NiveauRisque.Critique;
 
     private static bool IsUnfavorableSatisfaction(PredictiveTicketSnapshot snapshot) =>
-        snapshot.PredictedSatisfaction!.Value < 3;
+        snapshot.PredictedSatisfaction!.Value < SatisfactionBusinessRules.LowSatisfactionThreshold;
 
     private static bool IsDoubleRisk(PredictiveTicketSnapshot snapshot) =>
         IsSlaExposure(snapshot) && IsUnfavorableSatisfaction(snapshot);
@@ -398,13 +399,6 @@ public sealed class PredictiveDashboardAggregationService
     {
         "Modéré" => "Modere",
         "Élevé" => "Eleve",
-        _ => label
-    };
-
-    private static string ToSatisfactionEnumLabel(string label) => label switch
-    {
-        "Très insatisfait" => "TresInsatisfait",
-        "Très satisfait" => "TresSatisfait",
         _ => label
     };
 

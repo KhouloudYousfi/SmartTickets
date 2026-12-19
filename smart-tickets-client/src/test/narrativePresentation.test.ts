@@ -132,7 +132,7 @@ describe('report narrative presentation', () => {
   });
 
   it('humanizes technical chart labels and heatmap pairs', () => {
-    expect(humanizeChartLabel('TresInsatisfait')).toBe('Très insatisfait');
+    expect(humanizeChartLabel('Insatisfait')).toBe('Insatisfait');
     expect(humanizeHeatmapLabel('Low:Medium')).toBe('le niveau de risque Faible à la priorité Modérée');
     expect(humanizeHeatmapLabel('Faible:Medium')).not.toContain(':');
   });

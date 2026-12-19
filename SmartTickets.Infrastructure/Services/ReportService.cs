@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
+using SmartTickets.Core.DTOs.Satisfaction;
 using SmartTickets.Core.DTOs.Report;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Narrative;
@@ -877,16 +878,7 @@ public sealed class ReportService : IReportService
     }
 
     private static NiveauSatisfaction MapSatisfactionLevel(float score)
-    {
-        return score switch
-        {
-            < 2f => NiveauSatisfaction.TresInsatisfait,
-            < 3f => NiveauSatisfaction.Insatisfait,
-            < 4f => NiveauSatisfaction.Neutre,
-            < 4.5f => NiveauSatisfaction.Satisfait,
-            _ => NiveauSatisfaction.TresSatisfait
-        };
-    }
+        => SatisfactionLevelClassifier.Classify(score);
 
     private static double? Percentage(int numerator, int denominator) =>
         denominator == 0 ? null : (double)numerator / denominator * 100d;
@@ -937,7 +929,8 @@ public sealed class ReportService : IReportService
         {
             var population = group.ToList();
             var values = population.Where(item => item.SatisfactionScore.HasValue).ToList();
-            var unfavorable = values.Count(item => item.SatisfactionScore < 3f);
+            var unfavorable = values.Count(item =>
+                item.SatisfactionScore < SatisfactionBusinessRules.LowSatisfactionThreshold);
             var representative = population[0];
             return new ReportSatisfactionGroupDto
             {

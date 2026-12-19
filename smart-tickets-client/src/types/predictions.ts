@@ -91,13 +91,11 @@ export interface TempsPredictionResponse {
   fromCache: boolean;
 }
 
-export type NiveauSatisfaction = 0 | 1 | 2 | 3 | 4;
+export type NiveauSatisfaction = 0 | 1 | 2;
 export const NiveauSatisfaction = {
-  TresInsatisfait: 0,
-  Insatisfait: 1,
-  Neutre: 2,
-  Satisfait: 3,
-  TresSatisfait: 4,
+  Insatisfait: 0,
+  Neutre: 1,
+  Satisfait: 2,
 } as const;
 
 export interface SatisfactionPredictionResponse {
@@ -189,6 +187,10 @@ export interface PredictionDistributionDTO {
   label: string;
   count: number;
   percentage: number;
+}
+
+export interface SatisfactionPredictionDistributionDTO extends Omit<PredictionDistributionDTO, 'label'> {
+  label: SatisfactionLevelLabel;
 }
 
 export interface AgentRiskAggregationDTO {
@@ -310,7 +312,7 @@ export interface DashboardPredictifDTO {
   population: PredictivePopulationDTO;
   kpis: PredictiveKpisDTO;
   slaDistribution: PredictionDistributionDTO[];
-  satisfactionDistribution: PredictionDistributionDTO[];
+  satisfactionDistribution: SatisfactionPredictionDistributionDTO[];
   agentRiskAggregations: AgentRiskAggregationDTO[];
   agentSatisfactionAggregations: AgentSatisfactionAggregationDTO[];
   categoryRiskAggregations: CategoryRiskAggregationDTO[];
@@ -335,6 +337,8 @@ export interface DashboardPredictifDTO {
   report?: import('./report').ReportResponse | null;
 }
 
+export type SatisfactionLevelLabel = 'Insatisfait' | 'Neutre' | 'Satisfait';
+
 export interface SatisfactionDashboardKpis {
   ticketsAnalyzed: number;
   averagePredictedSatisfaction: number | null;
@@ -346,7 +350,7 @@ export interface SatisfactionDashboardKpis {
 }
 
 export interface SatisfactionDistributionItem {
-  level: string;
+  level: SatisfactionLevelLabel;
   count: number;
   percentage: number | null;
 }
@@ -372,7 +376,7 @@ export interface SatisfactionScoreBucket {
 }
 
 export interface SatisfactionPriorityCell {
-  satisfactionLevel: string;
+  satisfactionLevel: SatisfactionLevelLabel;
   priority: string;
   count: number;
 }
@@ -386,7 +390,7 @@ export interface SatisfactionTicketItem {
   agent: string;
   priority: string;
   predictedSatisfaction: number | null;
-  satisfactionLevel: string;
+  satisfactionLevel: SatisfactionLevelLabel;
   threshold: number;
   distanceToThreshold: number | null;
   actualSatisfaction: number | null;
@@ -472,10 +476,9 @@ export interface SatisfactionPredictionScoreDiagnostics {
   minimumDisplayedScore: number | null;
   maximumDisplayedScore: number | null;
   meanDisplayedScore: number | null;
-  countBelow3: number;
-  count3ToLessThan4: number;
-  count4ToLessThan5: number;
-  countAtLeast5: number;
+  countBelow2_5: number;
+  count2_5ToLessThan3_5: number;
+  countAtLeast3_5: number;
 }
 
 export interface SatisfactionTicketQuery {

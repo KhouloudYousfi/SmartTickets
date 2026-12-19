@@ -72,6 +72,16 @@ describe('RegisterForm', () => {
     expect(screen.getByText('OU')).toBeInTheDocument();
   });
 
+  it('affiche les conditions sans lien et le texte ne déclenche pas de navigation', () => {
+    render(<RegisterForm onToggleView={toggleMock} />);
+    const termsText = screen.getByText("J'accepte les conditions d'utilisation");
+    const currentUrl = window.location.href;
+
+    expect(screen.queryByRole('link', { name: /conditions d'utilisation/i })).not.toBeInTheDocument();
+    fireEvent.click(termsText);
+    expect(window.location.href).toBe(currentUrl);
+  });
+
   it('bloque l’inscription locale pendant le parcours Microsoft', () => {
     microsoftConfig.enabled = true;
     render(<RegisterForm onToggleView={toggleMock} />);

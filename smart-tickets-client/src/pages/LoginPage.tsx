@@ -46,8 +46,8 @@ export default function LoginPage() {
           {/* Logo Area */}
           <div style={{ marginBottom: '24px', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
             <img
-              src="/smart-tickets-icone.png"
-              alt="SmartTickets"
+              src="/logo_smart_tickets.png"
+              alt="SMART TICKETS Logo"
               style={{ height: '60px', width: 'auto', objectFit: 'contain', marginBottom: '16px', filter: 'drop-shadow(0 0 15px rgba(240,90,40,0.3))' }}
               onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
             />

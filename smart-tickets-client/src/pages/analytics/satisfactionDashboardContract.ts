@@ -39,11 +39,10 @@ export function buildSatisfactionDashboardDataContract(
       predictionPopulationCount === dashboard.scoreDiagnostics.predictionCount &&
       predictionPopulationCount === dashboard.scoreDiagnostics.rawScoreCount &&
       predictionPopulationCount ===
-        dashboard.scoreDiagnostics.countBelow3 +
-          dashboard.scoreDiagnostics.count3ToLessThan4 +
-          dashboard.scoreDiagnostics.count4ToLessThan5 +
-          dashboard.scoreDiagnostics.countAtLeast5 &&
-      riskTicketCount === dashboard.scoreDiagnostics.countBelow3 &&
+        dashboard.scoreDiagnostics.countBelow2_5 +
+        dashboard.scoreDiagnostics.count2_5ToLessThan3_5 +
+        dashboard.scoreDiagnostics.countAtLeast3_5 &&
+      riskTicketCount === dashboard.scoreDiagnostics.countBelow2_5 &&
       predictionPopulationCount + dashboard.failedPredictions === dashboard.totalEligible &&
       predictionDistributionTotal === predictionPopulationCount &&
       scoreBinTotal === predictionPopulationCount &&

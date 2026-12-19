@@ -48,6 +48,7 @@ import {
   buildSlaProbabilityData,
 } from './slaDashboardContract';
 import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '../../components/tickets/TicketDetailsOverlay';
+import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend, donutSelectionPlugin);
 
@@ -481,7 +482,7 @@ export default function PredictionSLA() {
 
     {selectedTicket && <TicketDetailsOverlay
       ariaLabel={selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Détails du ticket avec échéance SLA dépassée' : 'Détails du ticket à risque SLA'}
-      kicker={`SmartTickets · ${selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Échéance SLA dépassée' : 'Analyse du risque SLA'}`}
+      kicker={<SmartTicketsWordmark>· {selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Échéance SLA dépassée' : 'Analyse du risque SLA'}</SmartTicketsWordmark>}
       title={selectedTicket.ticketTitle || `Ticket #${selectedTicket.ticketId}`}
       subtitle={`#${selectedTicket.ticketId} · ${selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Retard réel non établi' : 'Risque futur estimé'}`}
       badge={<><span className="priority-stamp">{selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'ÉCHÉANCE DÉPASSÉE' : `RISQUE · ${labelRisk(selectedTicket.riskLevel)}`}</span><span className="ticket-priority-caption">Priorité · {formatPriorityLabel(selectedTicket.priority)}</span></>}

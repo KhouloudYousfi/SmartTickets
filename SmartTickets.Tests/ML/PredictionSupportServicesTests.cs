@@ -122,6 +122,47 @@ public class PredictionSupportServicesTests
     }
 
     [Theory]
+    [InlineData(4)]
+    [InlineData(24)]
+    [InlineData(70)]
+    public async Task SlaPredictionService_AttemptsPredictionForSupportedSlaDurations(decimal slaHours)
+    {
+        var featureBuilder = new TrackingFeatureBuilder();
+        var modelProvider = new StubModelProvider(decisionThreshold: 0.5d);
+        var agentMetrics = new TrackingAgentMetricsProvider();
+        var collaboratorMetrics = new TrackingCollaboratorMetricsProvider();
+        var service = CreateSlaPredictionService(
+            modelProvider,
+            featureBuilder,
+            agentMetrics,
+            collaboratorMetrics);
+        var createdAt = new DateTime(2025, 1, 1, 2, 0, 0, DateTimeKind.Utc);
+        var ticket = new Ticket
+        {
+            Id = 171,
+            Statut = TicketStatus.Ouvert,
+            DateCreation = createdAt,
+            Client = new Companies { MaxHeuresTraitementTicket = slaHours }
+        };
+        var asOf = createdAt.AddHours(1);
+
+        var response = await service.PredictAtAsync(ticket, asOf);
+
+        Assert.Equal(SlaPredictionStatuses.FutureBreachRisk, response.StatutPrediction);
+        Assert.NotNull(response.ProbabiliteDepassement);
+        Assert.Equal(asOf, response.AsOfUtc);
+        Assert.Equal(1, featureBuilder.CallCount);
+        Assert.Equal(1, modelProvider.AvailabilityCheckCount);
+        Assert.Equal(1, modelProvider.PredictionCallCount);
+        Assert.Equal(1, agentMetrics.CallCount);
+        Assert.Equal(1, collaboratorMetrics.CallCount);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3.99)]
+    [InlineData(70.01)]
+    [InlineData(80)]
     [InlineData(720)]
     [InlineData(1440)]
     [InlineData(2160)]
@@ -155,8 +196,67 @@ public class PredictionSupportServicesTests
         Assert.Equal(asOf, response.AsOfUtc);
         Assert.Equal(0, featureBuilder.CallCount);
         Assert.Equal(0, modelProvider.AvailabilityCheckCount);
+        Assert.Equal(0, modelProvider.PredictionCallCount);
         Assert.Equal(0, agentMetrics.CallCount);
         Assert.Equal(0, collaboratorMetrics.CallCount);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task SlaPredictionService_RejectsNonPositiveSlaDurations(decimal slaHours)
+    {
+        var featureBuilder = new TrackingFeatureBuilder();
+        var modelProvider = new StubModelProvider();
+        var service = CreateSlaPredictionService(
+            modelProvider,
+            featureBuilder,
+            new TrackingAgentMetricsProvider(),
+            new TrackingCollaboratorMetricsProvider());
+        var ticket = new Ticket
+        {
+            Id = 172,
+            Statut = TicketStatus.Ouvert,
+            DateCreation = DateTime.UtcNow.AddMinutes(-30),
+            Client = new Companies { MaxHeuresTraitementTicket = slaHours }
+        };
+
+        var exception = await Assert.ThrowsAsync<MlPredictionException>(() =>
+            service.PredictAtAsync(ticket, DateTime.UtcNow));
+
+        Assert.Contains("strictement positive", exception.Message);
+        Assert.Equal(0, featureBuilder.CallCount);
+        Assert.Equal(0, modelProvider.AvailabilityCheckCount);
+    }
+
+    [Theory]
+    [InlineData(-0.1f)]
+    [InlineData(1.1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public async Task SlaPredictionService_RejectsInvalidModelProbabilities(float probability)
+    {
+        var modelProvider = new StubModelProvider(predictedSlaProbability: probability);
+        var service = CreateSlaPredictionService(
+            modelProvider,
+            new TrackingFeatureBuilder(),
+            new TrackingAgentMetricsProvider(),
+            new TrackingCollaboratorMetricsProvider());
+        var createdAt = new DateTime(2025, 1, 1, 2, 0, 0, DateTimeKind.Utc);
+        var ticket = new Ticket
+        {
+            Id = 173,
+            Statut = TicketStatus.Ouvert,
+            DateCreation = createdAt,
+            Client = new Companies { MaxHeuresTraitementTicket = 24m }
+        };
+
+        var exception = await Assert.ThrowsAsync<MlPredictionException>(() =>
+            service.PredictAtAsync(ticket, createdAt.AddHours(1)));
+
+        Assert.Contains("probabilité", exception.Message);
+        Assert.Equal(1, modelProvider.PredictionCallCount);
     }
 
     [Fact]
@@ -512,16 +612,20 @@ public class PredictionSupportServicesTests
         private readonly double? _decisionThreshold;
         private readonly bool _modelAvailable;
         private readonly Exception? _predictionException;
+        private readonly float? _predictedSlaProbability;
         public int AvailabilityCheckCount { get; private set; }
+        public int PredictionCallCount { get; private set; }
 
         public StubModelProvider(
             double? decisionThreshold = null,
             bool modelAvailable = true,
-            Exception? predictionException = null)
+            Exception? predictionException = null,
+            float? predictedSlaProbability = null)
         {
             _decisionThreshold = decisionThreshold;
             _modelAvailable = modelAvailable;
             _predictionException = predictionException;
+            _predictedSlaProbability = predictedSlaProbability;
         }
 
         public Task<ITransformer> GetModelAsync(string modelName) => Task.FromResult<ITransformer>(null!);
@@ -535,14 +639,19 @@ public class PredictionSupportServicesTests
             where TInput : class
             where TPrediction : class, new()
         {
+            PredictionCallCount++;
             if (_predictionException is not null)
             {
                 throw _predictionException;
             }
 
             var metadata = GetMetadata(modelName)!;
+            var prediction = new TPrediction();
+            if (prediction is SlaRiskPrediction slaPrediction && _predictedSlaProbability.HasValue)
+                slaPrediction.ProbabiliteDepassement = _predictedSlaProbability.Value;
+
             return new(
-                new TPrediction(),
+                prediction,
                 metadata,
                 $"{metadata.Version}:{metadata.FileHashSha256}:{metadata.MetadataSHA256}");
         }

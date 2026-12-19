@@ -10,7 +10,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   if (isLoading) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: '#0A0A0A' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: 'var(--theme-background)' }}>
         <div style={{
           width: '48px', height: '48px', border: '3px solid transparent',
           borderTopColor: '#F05A28', borderRadius: '50%',
@@ -23,7 +23,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   if (authError) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#0A0A0A] p-6 text-center text-white">
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#0A0A0A] p-6 text-center text-text-primary">
         <div role="alert" className="max-w-xl rounded-xl border border-red-500/30 bg-red-500/10 p-5 text-red-200">
           {authError}
         </div>

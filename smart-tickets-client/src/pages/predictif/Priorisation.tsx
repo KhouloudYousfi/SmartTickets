@@ -10,6 +10,7 @@ import { formatPriorityLabel } from '../../utils/ticketLabels';
 import SectionHeading from '../../components/analytics/SectionHeading';
 import ClickableTicketTableRow from '../../components/tickets/ClickableTicketTableRow';
 import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '../../components/tickets/TicketDetailsOverlay';
+import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 type SortKey = 'score' | 'priority' | 'duration' | 'rank';
 
@@ -485,7 +486,7 @@ export default function Priorisation() {
       {selected && (
         <TicketDetailsOverlay
           ariaLabel="Détails du ticket priorisé"
-          kicker={selected.kind === 'ranking' ? 'SmartTickets · Reçu de priorisation' : 'SmartTickets · Alerte critique'}
+          kicker={<SmartTicketsWordmark>· {selected.kind === 'ranking' ? 'Reçu de priorisation' : 'Alerte critique'}</SmartTicketsWordmark>}
           title={selected.kind === 'ranking' ? selected.ticket.titreTicket || 'Ticket sans titre' : selected.ticket.ticketTitle || 'Ticket sans titre'}
           subtitle={selected.kind === 'ranking'
             ? `${selected.ticket.reference || `#${selected.ticket.ticketId}`} · Rang TOPSIS #${selected.ticket.rank}`

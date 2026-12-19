@@ -30,7 +30,7 @@ public sealed class SatisfactionDashboardServiceTests
             Ticket(2, "medium", DateTime.UtcNow.AddDays(-2)),
             Ticket(3, "high", DateTime.UtcNow.AddDays(-1)));
 
-        var fake = new FakePredictionService(id => Prediction(id == 1 ? 2.1f : id == 2 ? 2.8f : 4.1f));
+        var fake = new FakePredictionService(id => Prediction(id == 1 ? 2.1f : id == 2 ? 2.4f : 4.1f));
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var service = new SatisfactionDashboardService(
             db,
@@ -66,7 +66,7 @@ public sealed class SatisfactionDashboardServiceTests
     [Fact]
     public async Task ApiContainer_InjectsCachedSatisfactionDashboardAndMapsExpiredRuns()
     {
-        var fake = new FakePredictionService(_ => Prediction(2.5f));
+        var fake = new FakePredictionService(_ => Prediction(2.4f));
         var services = new ServiceCollection();
         var databaseName = Guid.NewGuid().ToString();
         services.AddLogging();
@@ -149,7 +149,7 @@ public sealed class SatisfactionDashboardServiceTests
         {
             1 => Prediction(2.1f),
             2 => Prediction(4.1f),
-            _ => Prediction(2.8f)
+            _ => Prediction(2.4f)
         });
         var service = CreateService(db, fake);
 
@@ -186,12 +186,13 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         var now = DateTime.UtcNow;
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
         await AddTicketsAsync(db,
             Ticket(1, "current with stored note", now.AddDays(-1), TicketStatus.Ouvert, 1),
-            Ticket(2, "historical two", now.AddMonths(-1), TicketStatus.Clos, 2),
-            Ticket(3, "historical four", now.AddMonths(-1).AddDays(1), TicketStatus.Clos, 4),
+            Ticket(2, "historical two", currentMonthStart.AddMonths(-1).AddDays(5), TicketStatus.Clos, 2),
+            Ticket(3, "historical four", currentMonthStart.AddMonths(-1).AddDays(6), TicketStatus.Clos, 4),
             Ticket(4, "current-month historical", now.AddHours(-2), TicketStatus.Clos, 5),
-            Ticket(5, "closed without note", now.AddMonths(-1), TicketStatus.Clos));
+            Ticket(5, "closed without note", currentMonthStart.AddMonths(-1).AddDays(7), TicketStatus.Clos));
 
         var service = CreateService(db, _ => Prediction(4.5f, actual: 1));
         var result = await service.GetAsync();
@@ -212,13 +213,67 @@ public sealed class SatisfactionDashboardServiceTests
     }
 
     [Fact]
+    public async Task Dashboard_GroupsRecordedNotesByTunisMonthAcrossYearBoundary()
+    {
+        await using var db = CreateDatabase();
+        var asOf = new DateTimeOffset(2027, 1, 1, 0, 30, 0, TimeSpan.Zero);
+        var decemberClosure = new DateTime(2026, 12, 31, 22, 59, 59, DateTimeKind.Utc);
+        var januaryBoundaryClosure = new DateTime(2026, 12, 31, 23, 0, 0, DateTimeKind.Utc);
+        var priorJanuaryClosure = new DateTime(2025, 12, 31, 23, 0, 0, DateTimeKind.Utc);
+        var utcMonthBoundaryBefore = new DateTime(2026, 11, 30, 23, 59, 59, DateTimeKind.Utc);
+        var utcMonthBoundaryAfter = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var decemberTicket = Ticket(
+            1, "December close", decemberClosure.AddMinutes(-1), TicketStatus.Clos, 2);
+        decemberTicket.DateFermeture = decemberClosure;
+        var januaryBoundaryTicket = Ticket(
+            2, "January boundary close", januaryBoundaryClosure.AddMinutes(-1), TicketStatus.Clos, 4);
+        januaryBoundaryTicket.DateFermeture = januaryBoundaryClosure;
+        var priorJanuaryTicket = Ticket(
+            3, "Prior January close", priorJanuaryClosure.AddMinutes(-1), TicketStatus.Clos, 3);
+        priorJanuaryTicket.DateFermeture = priorJanuaryClosure;
+        var utcBoundaryBeforeTicket = Ticket(
+            4, "Before UTC month boundary", utcMonthBoundaryBefore.AddMinutes(-1), TicketStatus.Clos, 1);
+        utcBoundaryBeforeTicket.DateFermeture = utcMonthBoundaryBefore;
+        var utcBoundaryAfterTicket = Ticket(
+            5, "After UTC month boundary", utcMonthBoundaryAfter.AddMinutes(-1), TicketStatus.Clos, 5);
+        utcBoundaryAfterTicket.DateFermeture = utcMonthBoundaryAfter;
+        await AddTicketsAsync(
+            db,
+            decemberTicket,
+            januaryBoundaryTicket,
+            priorJanuaryTicket,
+            utcBoundaryBeforeTicket,
+            utcBoundaryAfterTicket);
+
+        var service = new SatisfactionDashboardService(
+            db,
+            new FakePredictionService(_ => Prediction(4f)),
+            NullLogger<SatisfactionDashboardService>.Instance,
+            timeProvider: new SmartTickets.Tests.Report.ManualTimeProvider(asOf));
+        var result = await service.GetAsync();
+
+        Assert.Contains(result.ActualVsPredicted, point =>
+            point.Period == "2026-12" && point.Actual == 8d / 3d && point.ActualCount == 3);
+        Assert.Contains(result.ActualVsPredicted, point =>
+            point.Period == "2026-01" && point.Actual == 3d && point.ActualCount == 1);
+        Assert.DoesNotContain(result.ActualVsPredicted, point => point.Period == "2027-01");
+        Assert.Equal("2027-01", result.CurrentMonthRecordedObservation?.Month);
+        Assert.Equal(4d, result.CurrentMonthRecordedObservation?.Average);
+        Assert.Equal(1, result.CurrentMonthRecordedObservation?.Count);
+    }
+
+    [Fact]
     public async Task ClientTrends_CompareCompletePeriodsAndExcludeClientsBelowTheMinimumNoteCount()
     {
         await using var db = CreateDatabase();
         var now = DateTime.UtcNow;
-        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-        var recentPeriodStart = currentMonthStart.AddMonths(-SatisfactionBusinessRules.ClientTrendPeriodMonths);
-        var previousPeriodStart = recentPeriodStart.AddMonths(-SatisfactionBusinessRules.ClientTrendPeriodMonths);
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
+        var recentPeriodStart = ReportPeriodHelper.AddTunisMonthsUtc(
+            currentMonthStart,
+            -SatisfactionBusinessRules.ClientTrendPeriodMonths);
+        var previousPeriodStart = ReportPeriodHelper.AddTunisMonthsUtc(
+            currentMonthStart,
+            -SatisfactionBusinessRules.ClientTrendPeriodMonths * 2);
         var tickets = new List<Ticket>();
         var ticketId = 1;
 
@@ -269,8 +324,10 @@ public sealed class SatisfactionDashboardServiceTests
 
         var result = await CreateService(db, _ => Prediction(4f)).GetAsync();
 
-        Assert.Equal(previousPeriodStart.ToString("yyyy-MM"), result.ClientTrends.PreviousPeriodStart);
-        Assert.Equal(recentPeriodStart.ToString("yyyy-MM"), result.ClientTrends.RecentPeriodStart);
+        Assert.Equal(ReportPeriodHelper.ResolveTunisMonth(previousPeriodStart).ToString("yyyy-MM"),
+            result.ClientTrends.PreviousPeriodStart);
+        Assert.Equal(ReportPeriodHelper.ResolveTunisMonth(recentPeriodStart).ToString("yyyy-MM"),
+            result.ClientTrends.RecentPeriodStart);
         Assert.Equal(SatisfactionBusinessRules.ClientTrendPeriodMonths, result.ClientTrends.PeriodMonths);
         Assert.Equal(SatisfactionBusinessRules.MinimumClientTrendNotesPerPeriod, result.ClientTrends.MinimumNotesPerPeriod);
         var client = Assert.Single(result.ClientTrends.Clients);
@@ -288,16 +345,16 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         var now = DateTime.UtcNow;
-        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
         await AddTicketsAsync(db,
-            Ticket(1, "three months ago", currentMonthStart.AddMonths(-3).AddDays(5), TicketStatus.Clos, 2),
-            Ticket(2, "two months ago", currentMonthStart.AddMonths(-2).AddDays(5), TicketStatus.Clos, 4),
-            Ticket(3, "previous month one", currentMonthStart.AddMonths(-1).AddDays(5), TicketStatus.Clos, 1),
-            Ticket(4, "previous month five", currentMonthStart.AddMonths(-1).AddDays(6), TicketStatus.Clos, 5),
-            Ticket(5, "invalid zero", currentMonthStart.AddMonths(-1).AddDays(7), TicketStatus.Clos, 0),
-            Ticket(6, "invalid negative", currentMonthStart.AddMonths(-1).AddDays(8), TicketStatus.Clos, -1),
-            Ticket(7, "invalid above five", currentMonthStart.AddMonths(-1).AddDays(9), TicketStatus.Clos, 6),
-            Ticket(8, "closed without note", currentMonthStart.AddMonths(-1).AddDays(10), TicketStatus.Clos),
+            Ticket(1, "three months ago", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -3).AddDays(5), TicketStatus.Clos, 2),
+            Ticket(2, "two months ago", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -2).AddDays(5), TicketStatus.Clos, 4),
+            Ticket(3, "previous month one", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(5), TicketStatus.Clos, 1),
+            Ticket(4, "previous month five", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(6), TicketStatus.Clos, 5),
+            Ticket(5, "invalid zero", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(7), TicketStatus.Clos, 0),
+            Ticket(6, "invalid negative", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(8), TicketStatus.Clos, -1),
+            Ticket(7, "invalid above five", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(9), TicketStatus.Clos, 6),
+            Ticket(8, "closed without note", ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1).AddDays(10), TicketStatus.Clos),
             Ticket(9, "open with a note", now.AddHours(-2), TicketStatus.Ouvert, 3),
             Ticket(10, "future creation", now.AddHours(1), TicketStatus.Clos, 5),
             Ticket(11, "future closure", now.AddMinutes(-30), TicketStatus.Clos, 4),
@@ -312,14 +369,15 @@ public sealed class SatisfactionDashboardServiceTests
         Assert.Equal(new[] { (1, 1), (2, 1), (4, 1), (5, 2) },
             result.RecordedScoreDistribution.Select(item => (item.Note, item.Count)));
         var previousMonth = result.ActualVsPredicted.Single(point =>
-            point.Period == currentMonthStart.AddMonths(-1).ToString("yyyy-MM"));
+            point.Period == ReportPeriodHelper.ResolveTunisMonth(
+                ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1)).ToString("yyyy-MM"));
         Assert.Equal(3d, previousMonth.Actual);
         Assert.Equal(2, previousMonth.ActualCount);
         Assert.True(result.CurrentMonthRecordedObservation!.IsAvailable);
         Assert.Equal(5d, result.CurrentMonthRecordedObservation.Average);
         Assert.Equal(1, result.CurrentMonthRecordedObservation.Count);
         var currentPoint = result.ActualVsPredicted.Single(point =>
-            point.Period == currentMonthStart.ToString("yyyy-MM"));
+            point.Period == ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"));
         Assert.Null(currentPoint.Actual);
         Assert.Equal(4.5d, currentPoint.Predicted);
         Assert.Equal(1, currentPoint.PredictedCount);
@@ -445,7 +503,7 @@ public sealed class SatisfactionDashboardServiceTests
         await AddTicketsAsync(db,
             Ticket(1, "network outage", DateTime.UtcNow.AddDays(-2)),
             Ticket(2, "hardware issue", DateTime.UtcNow.AddDays(-1)));
-        var service = CreateService(db, id => Prediction(id == 1 ? 2.5f : 2.7f));
+        var service = CreateService(db, id => Prediction(id == 1 ? 2.4f : 2.3f));
 
         var filtered = await service.GetAsync(new SatisfactionTicketQuery { Search = "network" });
 
@@ -467,7 +525,7 @@ public sealed class SatisfactionDashboardServiceTests
 
         var result = await service.GetAsync();
 
-        Assert.Equal(20, result.SatisfactionByPriority.Count);
+        Assert.Equal(12, result.SatisfactionByPriority.Count);
         Assert.Equal(8, result.ScoreDistribution.Count);
         Assert.Equal(1, result.ScoreDistribution[^1].Count);
         Assert.Equal(1, result.PredictionPopulationCount);
@@ -489,7 +547,7 @@ public sealed class SatisfactionDashboardServiceTests
 
         var result = await CreateService(db, id => id switch
         {
-            1 => Prediction(2.9f, raw: 2.9f),
+            1 => Prediction(2.49f, raw: 2.49f),
             <= 157 => Prediction(3.5f, raw: 3.5f),
             <= 317 => Prediction(4.2f, raw: 4.2f),
             _ => Prediction(4.7f, raw: 4.7f)
@@ -499,7 +557,7 @@ public sealed class SatisfactionDashboardServiceTests
         Assert.Equal(430, result.Kpis.TicketsAnalyzed);
         Assert.Equal(430, result.Distribution.Sum(item => item.Count));
         Assert.Equal(430, result.ScoreDistribution.Sum(item => item.Count));
-        Assert.Equal(new[] { 0, 1, 156, 160, 113 }, result.PredictionDistribution.Select(item => item.Count));
+        Assert.Equal(new[] { 1, 0, 429 }, result.PredictionDistribution.Select(item => item.Count));
         Assert.Equal(1, result.RiskTicketCount);
         Assert.Equal(1, result.RiskTickets.TotalCount);
         Assert.Single(result.RiskTickets.Items);
@@ -507,17 +565,21 @@ public sealed class SatisfactionDashboardServiceTests
         var diagnostics = result.ScoreDiagnostics;
         Assert.Equal(430, diagnostics.PredictionCount);
         Assert.Equal(430, diagnostics.RawScoreCount);
-        Assert.Equal(2.9, diagnostics.MinimumRawScore!.Value, precision: 5);
+        Assert.Equal(2.49, diagnostics.MinimumRawScore!.Value, precision: 5);
         Assert.Equal(4.7, diagnostics.MaximumRawScore!.Value, precision: 5);
-        Assert.Equal(1752d / 430d, diagnostics.MeanRawScore!.Value, precision: 5);
-        Assert.Equal(2.9, diagnostics.MinimumDisplayedScore!.Value, precision: 5);
+        var expectedMean = (
+            (double)2.49f +
+            156 * (double)3.5f +
+            160 * (double)4.2f +
+            113 * (double)4.7f) / 430;
+        Assert.Equal(expectedMean, diagnostics.MeanRawScore!.Value, precision: 5);
+        Assert.Equal(2.49, diagnostics.MinimumDisplayedScore!.Value, precision: 5);
         Assert.Equal(4.7, diagnostics.MaximumDisplayedScore!.Value, precision: 5);
         Assert.Equal(diagnostics.MeanRawScore, diagnostics.MeanDisplayedScore);
-        Assert.Equal(1, diagnostics.CountBelow3);
-        Assert.Equal(diagnostics.CountBelow3, result.RiskTicketCount);
-        Assert.Equal(156, diagnostics.Count3ToLessThan4);
-        Assert.Equal(273, diagnostics.Count4ToLessThan5);
-        Assert.Equal(0, diagnostics.CountAtLeast5);
+        Assert.Equal(1, diagnostics.CountBelow2_5);
+        Assert.Equal(diagnostics.CountBelow2_5, result.RiskTicketCount);
+        Assert.Equal(0, diagnostics.Count2_5ToLessThan3_5);
+        Assert.Equal(429, diagnostics.CountAtLeast3_5);
     }
 
     [Fact]
@@ -525,7 +587,7 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         await AddTicketsAsync(db, Ticket(1, "one", DateTime.UtcNow.AddDays(-2)), Ticket(2, "two", DateTime.UtcNow.AddDays(-1)));
-        var service = CreateService(db, id => Prediction(id == 1 ? 2.5f : 4f));
+        var service = CreateService(db, id => Prediction(id == 1 ? 2.49f : 4f));
 
         var unfiltered = await service.GetAsync();
         var filtered = await service.GetAsync(new SatisfactionTicketQuery { Search = "no matching risk ticket" });
@@ -544,19 +606,22 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         await AddTicketsAsync(db,
-            Ticket(1, "2.9", DateTime.UtcNow.AddMinutes(-5)),
-            Ticket(2, "3.0", DateTime.UtcNow.AddMinutes(-4)),
-            Ticket(3, "3.1", DateTime.UtcNow.AddMinutes(-3)),
-            Ticket(4, "4.0", DateTime.UtcNow.AddMinutes(-2)),
-            Ticket(5, "5.0", DateTime.UtcNow.AddMinutes(-1)));
+            Ticket(1, "2.49", DateTime.UtcNow.AddMinutes(-6)),
+            Ticket(2, "2.5", DateTime.UtcNow.AddMinutes(-5)),
+            Ticket(3, "2.51", DateTime.UtcNow.AddMinutes(-4)),
+            Ticket(4, "3.49", DateTime.UtcNow.AddMinutes(-3)),
+            Ticket(5, "3.5", DateTime.UtcNow.AddMinutes(-2)),
+            Ticket(6, "3.51", DateTime.UtcNow.AddMinutes(-1)));
 
-        var result = await CreateService(db, id => Prediction(id == 1 ? 2.9f : id switch
+        var result = await CreateService(db, id => id switch
         {
-            2 => 3.0f,
-            3 => 3.1f,
-            4 => 4.0f,
-            _ => 5.0f
-        })).GetAsync(new SatisfactionTicketQuery { PageSize = 100 });
+            1 => Prediction(2.49f),
+            2 => Prediction(2.5f),
+            3 => Prediction(2.51f),
+            4 => Prediction(3.49f),
+            5 => Prediction(3.5f),
+            _ => Prediction(3.51f)
+        }).GetAsync(new SatisfactionTicketQuery { PageSize = 100 });
 
         Assert.Equal(1, result.Kpis.AtRiskTickets);
         Assert.Equal(1, result.RiskTickets.TotalCount);
@@ -577,7 +642,7 @@ public sealed class SatisfactionDashboardServiceTests
         await AddTicketsAsync(db,
             Ticket(1, "title match", DateTime.UtcNow.AddDays(-5), category: 2, priority: TicketPriority.High, clientId: 2, agentId: 1),
             Ticket(2, "other", DateTime.UtcNow.AddDays(-4), category: 3, priority: TicketPriority.Low));
-        var service = CreateService(db, id => Prediction(id == 1 ? 2.5f : 3.5f));
+        var service = CreateService(db, id => Prediction(id == 1 ? 2.4f : 3.5f));
 
         Assert.Equal(1, (await service.GetAsync(new SatisfactionTicketQuery { SatisfactionLevel = "Insatisfait" })).RiskTickets.TotalCount);
         Assert.Equal(1, (await service.GetAsync(new SatisfactionTicketQuery { Category = "Developpement" })).RiskTickets.TotalCount);
@@ -594,7 +659,7 @@ public sealed class SatisfactionDashboardServiceTests
             Ticket(2, "second", DateTime.UtcNow.AddDays(-2)),
             Ticket(1, "first", DateTime.UtcNow.AddDays(-1)),
             Ticket(3, "third", DateTime.UtcNow.AddDays(-3)));
-        var service = CreateService(db, id => Prediction(id == 1 ? 2.0f : id == 2 ? 2.0f : 2.5f));
+        var service = CreateService(db, id => Prediction(id == 1 ? 2.0f : id == 2 ? 2.0f : 2.4f));
 
         var satisfactionAsc = await service.GetAsync(new SatisfactionTicketQuery { Sort = "predictedSatisfaction", SortDirection = "asc", PageSize = 100 });
         var satisfactionDesc = await service.GetAsync(new SatisfactionTicketQuery { Sort = "predictedSatisfaction", SortDirection = "desc", PageSize = 100 });
@@ -613,7 +678,7 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         await AddTicketsAsync(db, Ticket(1, "one", DateTime.UtcNow.AddMinutes(-1)), Ticket(2, "two", DateTime.UtcNow));
-        var service = CreateService(db, _ => Prediction(2.5f));
+        var service = CreateService(db, _ => Prediction(2.4f));
 
         var first = await service.GetAsync(new SatisfactionTicketQuery { Page = 1, PageSize = 1 });
         var second = await service.GetAsync(new SatisfactionTicketQuery { Page = 2, PageSize = 1 });
@@ -647,7 +712,7 @@ public sealed class SatisfactionDashboardServiceTests
         {
             1 => Prediction(2.3f),
             2 => Prediction(2.1f),
-            3 => Prediction(2.5f),
+            3 => Prediction(2.4f),
             4 => Prediction(2.2f),
             5 => Prediction(2.4f),
             6 => Prediction(2.0f),
@@ -673,8 +738,8 @@ public sealed class SatisfactionDashboardServiceTests
         var maximumPage = await GetPage(int.MaxValue);
 
         Assert.Equal(new[] { 2, 4 }, first.Items.Select(item => item.TicketId));
-        Assert.Equal(new[] { 1, 5 }, middle.Items.Select(item => item.TicketId));
-        Assert.Equal(new[] { 3 }, last.Items.Select(item => item.TicketId));
+        Assert.Equal(new[] { 1, 3 }, middle.Items.Select(item => item.TicketId));
+        Assert.Equal(new[] { 5 }, last.Items.Select(item => item.TicketId));
         Assert.Equal(5, last.TotalCount);
         Assert.Equal(3, last.TotalPages);
         Assert.Empty(afterLast.Items);
@@ -690,7 +755,7 @@ public sealed class SatisfactionDashboardServiceTests
         await AddTicketsAsync(db, Enumerable.Range(1, SatisfactionBusinessRules.MaxPageSize + 1)
             .Select(id => Ticket(id, $"ticket-{id}", DateTime.UtcNow.AddMinutes(-id)))
             .ToArray());
-        var service = CreateService(db, _ => Prediction(2.5f));
+        var service = CreateService(db, _ => Prediction(2.4f));
 
         var result = await service.GetAsync(new SatisfactionTicketQuery
         {
@@ -735,7 +800,7 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         var now = DateTime.UtcNow;
-        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var currentMonthStart = ReportPeriodHelper.ResolveTunisMonthStartUtc(now);
         var tickets = Enumerable.Range(1, 12)
             .Select(monthOffset => Ticket(
                 monthOffset,
@@ -761,22 +826,31 @@ public sealed class SatisfactionDashboardServiceTests
         var result = await CreateService(db, _ => Prediction(4f)).GetAsync();
 
         Assert.True(result.MonthlyForecast.IsAvailable);
-        Assert.Equal(currentMonthStart.AddMonths(-1).ToString("yyyy-MM"), result.MonthlyForecast.LastObservedMonth);
+        Assert.Equal(
+            ReportPeriodHelper.ResolveTunisMonth(
+                ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1)).ToString("yyyy-MM"),
+            result.MonthlyForecast.LastObservedMonth);
         Assert.Equal(new[] { "MovingAverage3", "RecencyWeightedMovingAverage3" },
             result.MonthlyForecast.Points.Select(point => point.Method));
         Assert.Equal(new[] { 1, 2 }, result.MonthlyForecast.Points.Select(point => point.Horizon));
-        Assert.Equal(currentMonthStart.ToString("yyyy-MM"), result.MonthlyForecast.Points[0].Month);
-        Assert.Equal(currentMonthStart.AddMonths(1).ToString("yyyy-MM"), result.MonthlyForecast.Points[1].Month);
+        Assert.Equal(ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"),
+            result.MonthlyForecast.Points[0].Month);
+        Assert.Equal(
+            ReportPeriodHelper.ResolveTunisMonth(
+                ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, 1)).ToString("yyyy-MM"),
+            result.MonthlyForecast.Points[1].Month);
         Assert.Equal(3d, result.MonthlyForecast.Points[0].Value);
         var previousMonth = result.ActualVsPredicted.Single(point =>
-            point.Period == currentMonthStart.AddMonths(-1).ToString("yyyy-MM"));
+            point.Period == ReportPeriodHelper.ResolveTunisMonth(
+                ReportPeriodHelper.AddTunisMonthsUtc(currentMonthStart, -1)).ToString("yyyy-MM"));
         Assert.Equal(2d, previousMonth.Actual);
         Assert.Equal(1, previousMonth.ActualCount);
         Assert.NotNull(result.CurrentMonthRecordedObservation);
         Assert.Equal(1, result.CurrentMonthRecordedObservation.Count);
         Assert.All(result.ActualVsPredicted.Where(point => point.Actual.HasValue), point =>
             Assert.Matches(@"^\d{4}-\d{2}$", point.Period));
-        Assert.DoesNotContain(result.ActualVsPredicted, point => point.Period == currentMonthStart.ToString("yyyy-MM"));
+        Assert.DoesNotContain(result.ActualVsPredicted, point =>
+            point.Period == ReportPeriodHelper.ResolveTunisMonth(currentMonthStart).ToString("yyyy-MM"));
     }
 
     [Fact]

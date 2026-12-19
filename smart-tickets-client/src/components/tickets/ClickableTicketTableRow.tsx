@@ -25,7 +25,7 @@ export default function ClickableTicketTableRow({
       tabIndex={0}
       onClick={onActivate}
       onKeyDown={handleKeyDown}
-      className={`cursor-pointer transition-colors hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${className}`}
+      className={`cursor-pointer transition-colors hover:bg-orange-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${className}`}
     >
       {children}
     </tr>

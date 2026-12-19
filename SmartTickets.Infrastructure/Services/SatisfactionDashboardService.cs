@@ -366,10 +366,12 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             MinimumDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Min(),
             MaximumDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Max(),
             MeanDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Average(),
-            CountBelow3 = displayedScores.Count(score => score < SatisfactionBusinessRules.LowSatisfactionThreshold),
-            Count3ToLessThan4 = displayedScores.Count(score => score >= 3d && score < 4d),
-            Count4ToLessThan5 = displayedScores.Count(score => score >= 4d && score < 5d),
-            CountAtLeast5 = displayedScores.Count(score => score >= 5d)
+            CountBelow2_5 = displayedScores.Count(score => score < SatisfactionBusinessRules.LowSatisfactionThreshold),
+            Count2_5ToLessThan3_5 = displayedScores.Count(score =>
+                score >= SatisfactionBusinessRules.LowSatisfactionThreshold
+                && score < SatisfactionBusinessRules.SatisfiedSatisfactionThreshold),
+            CountAtLeast3_5 = displayedScores.Count(score =>
+                score >= SatisfactionBusinessRules.SatisfiedSatisfactionThreshold)
         };
     }
 
@@ -402,25 +404,12 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
     }
 
     private static string GetSatisfactionLevel(float note)
-    {
-        if (note < 2f) return "Très insatisfait";
-        if (note < 3f) return "Insatisfait";
-        if (note < 4f) return "Neutre";
-        if (note < 4.5f) return "Satisfait";
-        return "Très satisfait";
-    }
+        => SatisfactionLevelClassifier.ToLabel(note);
 
     private static IReadOnlyList<SatisfactionDistributionItem> BuildDistribution(
         IReadOnlyCollection<SatisfactionOperationalPrediction> predictions)
     {
-        var levels = new[]
-        {
-            "Très insatisfait",
-            "Insatisfait",
-            "Neutre",
-            "Satisfait",
-            "Très satisfait"
-        };
+        var levels = new[] { "Insatisfait", "Neutre", "Satisfait" };
 
         var total = predictions.Count;
         return levels.Select(level =>
@@ -525,7 +514,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         IReadOnlyCollection<SatisfactionOperationalPrediction> predictions)
     {
         var priorities = new[] { "Low", "Medium", "High", "Critical" };
-        var levels = new[] { "Très insatisfait", "Insatisfait", "Neutre", "Satisfait", "Très satisfait" };
+        var levels = new[] { "Insatisfait", "Neutre", "Satisfait" };
 
         var rows = new List<SatisfactionPriorityCell>();
         foreach (var level in levels)

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SmartTickets.Core.DTOs.Satisfaction;
 using SmartTickets.Core.Entities;
 using SmartTickets.Core.Enums;
 using SmartTickets.Core.DTOs.Report;
@@ -160,7 +161,7 @@ public sealed class ReportPredictiveAggregationService
                     predictedScoreTotal += satisfactionPrediction.NotePredite;
                     var level = satisfactionPrediction.Niveau.ToString();
                     satisfactionDistribution[level]++;
-                    if (satisfactionPrediction.NotePredite < 3f)
+                    if (satisfactionPrediction.NotePredite < SatisfactionBusinessRules.LowSatisfactionThreshold)
                         unfavorableCount++;
                 }
             }
@@ -269,11 +270,9 @@ public sealed class ReportPredictiveAggregationService
     private static Dictionary<string, int> CreateSatisfactionDistribution() =>
         new(StringComparer.Ordinal)
         {
-            ["TresInsatisfait"] = 0,
             ["Insatisfait"] = 0,
             ["Neutre"] = 0,
-            ["Satisfait"] = 0,
-            ["TresSatisfait"] = 0
+            ["Satisfait"] = 0
         };
 
     private static bool IsValidFutureSlaPrediction(SlaPredictionResponse? prediction) =>

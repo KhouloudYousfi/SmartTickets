@@ -1892,9 +1892,9 @@ public sealed class ReportIntelligenceTests
             .ReturnsAsync((Ticket ticket, DateTime _) => ticket.Id switch
             {
                 1 => new SatisfactionPredictionResponse { NotePredite = 4f, Niveau = NiveauSatisfaction.Satisfait },
-                2 => new SatisfactionPredictionResponse { NotePredite = 2f, Niveau = NiveauSatisfaction.Insatisfait },
+                2 => new SatisfactionPredictionResponse { NotePredite = 2.5f, Niveau = NiveauSatisfaction.Neutre },
                 9 => new SatisfactionPredictionResponse { NotePredite = 3f, Niveau = NiveauSatisfaction.Neutre },
-                10 => new SatisfactionPredictionResponse { NotePredite = 5f, Niveau = NiveauSatisfaction.TresSatisfait },
+                10 => new SatisfactionPredictionResponse { NotePredite = 5f, Niveau = NiveauSatisfaction.Satisfait },
                 _ => throw new MlPredictionException("Prediction unavailable.")
             });
         var response = await new ReportService(
@@ -1922,9 +1922,9 @@ public sealed class ReportIntelligenceTests
         Assert.Equal(5, support.PopulationCount);
         Assert.Equal(2, support.PredictedCount);
         Assert.Equal(3, support.PredictionsFailed);
-        Assert.Equal(3d, support.AveragePredictedScore);
-        Assert.Equal(1, support.UnfavorableCount);
-        Assert.Equal(50d, support.UnfavorableRate);
+        Assert.Equal(3.25d, support.AveragePredictedScore);
+        Assert.Equal(0, support.UnfavorableCount);
+        Assert.Equal(0d, support.UnfavorableRate);
         Assert.Equal("PARTIAL", support.Status);
 
         var infrastructure = Assert.Single(
@@ -1956,7 +1956,7 @@ public sealed class ReportIntelligenceTests
         Assert.Equal(7, agentWithPartialCoverage.PopulationCount);
         Assert.Equal(4, agentWithPartialCoverage.PredictedCount);
         Assert.Equal(3, agentWithPartialCoverage.PredictionsFailed);
-        Assert.Equal(3.5d, agentWithPartialCoverage.AveragePredictedScore);
+        Assert.Equal(3.625d, agentWithPartialCoverage.AveragePredictedScore);
         Assert.Equal("PARTIAL", agentWithPartialCoverage.Status);
 
         var agentWithNoPredictions = Assert.Single(

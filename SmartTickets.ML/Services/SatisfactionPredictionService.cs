@@ -197,14 +197,5 @@ public class SatisfactionPredictionService : ISatisfactionPredictionService
     }
 
     private static NiveauSatisfaction MapNiveau(float note)
-    {
-        return note switch
-        {
-            < 2f => NiveauSatisfaction.TresInsatisfait,
-            < 3f => NiveauSatisfaction.Insatisfait,
-            < 4f => NiveauSatisfaction.Neutre,
-            < 4.5f => NiveauSatisfaction.Satisfait,
-            _ => NiveauSatisfaction.TresSatisfait
-        };
-    }
+        => SatisfactionLevelClassifier.Classify(note);
 }

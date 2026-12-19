@@ -50,8 +50,8 @@ public sealed class PredictiveDashboardAggregationServiceTests
     public void Aggregate_ComputesKpisCoverageAndFixedDistributions()
     {
         var pass = CreatePass(
-            Snapshot(1, "A", "Catégorie inconnue (99)", NiveauRisque.Eleve, 0.6f, NiveauSatisfaction.Insatisfait, 2.5f, 1.5f),
-            Snapshot(2, "A", "Infrastructure", NiveauRisque.Critique, 0.9f, NiveauSatisfaction.TresSatisfait, 4.5f, 9f),
+            Snapshot(1, "A", "Catégorie inconnue (99)", NiveauRisque.Eleve, 0.6f, NiveauSatisfaction.Neutre, 2.5f, 1.5f),
+            Snapshot(2, "A", "Infrastructure", NiveauRisque.Critique, 0.9f, NiveauSatisfaction.Satisfait, 4.5f, 9f),
             Snapshot(3, null, "Infrastructure", NiveauRisque.Faible, 0.1f, NiveauSatisfaction.Neutre, 3f, 10f),
             Snapshot(4, "B", "Infrastructure", null, null, NiveauSatisfaction.Satisfait, 4f, null));
 
@@ -61,7 +61,7 @@ public sealed class PredictiveDashboardAggregationServiceTests
         Assert.Equal(2, result.Kpis.HighOrCriticalSlaRisk);
         Assert.Equal(1, result.Kpis.CriticalSlaRisk);
         Assert.Equal(3.5, result.Kpis.AveragePredictedSatisfaction);
-        Assert.Equal(1, result.Kpis.PredictedUnfavorableSatisfaction);
+        Assert.Equal(0, result.Kpis.PredictedUnfavorableSatisfaction);
         Assert.Equal(75, result.Kpis.CombinedPredictionCoverage);
         Assert.Equal(75, result.Population.SlaCoverage);
         Assert.Equal(100, result.Population.SatisfactionCoverage);
@@ -70,7 +70,10 @@ public sealed class PredictiveDashboardAggregationServiceTests
             result.SlaDistribution.Select(item => item.Label));
         Assert.Equal(3, result.SlaDistribution.Sum(item => item.Count));
         Assert.Equal(1, result.SlaDistribution.Single(item => item.Label == "Élevé").Count);
-        Assert.Equal(1, result.SatisfactionDistribution.Single(item => item.Label == "Insatisfait").Count);
+        Assert.Equal(new[] { "Insatisfait", "Neutre", "Satisfait" },
+            result.SatisfactionDistribution.Select(item => item.Label));
+        Assert.Equal(2, result.SatisfactionDistribution.Single(item => item.Label == "Neutre").Count);
+        Assert.Equal(2, result.SatisfactionDistribution.Single(item => item.Label == "Satisfait").Count);
     }
 
     [Fact]
@@ -82,7 +85,7 @@ public sealed class PredictiveDashboardAggregationServiceTests
             .Concat(new[]
             {
                 Snapshot(6, "Agent B", "Infrastructure", NiveauRisque.Critique, 0.9f,
-                    NiveauSatisfaction.TresSatisfait, 4.5f, 5f)
+                    NiveauSatisfaction.Satisfait, 4.5f, 5f)
             })
             .ToArray();
 
@@ -102,6 +105,22 @@ public sealed class PredictiveDashboardAggregationServiceTests
         var categorySatisfaction = Assert.Single(result.CategorySatisfactionAggregations,
             item => item.CategoryName == "Infrastructure");
         Assert.True(categorySatisfaction.IsSmallSample);
+    }
+
+    [Fact]
+    public void Aggregate_UsesStrictSatisfactionThresholdForRiskCombinations()
+    {
+        var result = new PredictiveDashboardAggregationService().Aggregate(CreatePass(
+            Snapshot(1, "Agent", "Infrastructure", NiveauRisque.Faible, 0.1f,
+                NiveauSatisfaction.Insatisfait, 2.49f, 4f),
+            Snapshot(2, "Agent", "Infrastructure", NiveauRisque.Faible, 0.1f,
+                NiveauSatisfaction.Neutre, 2.5f, 4f)));
+
+        Assert.Equal(1, result.Kpis.PredictedUnfavorableSatisfaction);
+        Assert.Equal(1, result.RiskCombinations.Single(item =>
+            item.Label == "SLA faible/modéré + satisfaction faible").Count);
+        Assert.Equal(1, result.RiskCombinations.Single(item =>
+            item.Label == "SLA faible/modéré + satisfaction bonne").Count);
     }
 
     [Fact]
