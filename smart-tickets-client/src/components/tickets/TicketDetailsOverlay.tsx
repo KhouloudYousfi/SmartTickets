@@ -105,7 +105,9 @@ export function TicketDetailsMetrics({
       <h3>{title}</h3>
       <div className="ticket-receipt-metrics">
         {metrics.map(({ label, displayValue, rangeDescription, value, Icon }) => {
-          const clampedValue = value == null ? null : Math.max(0, Math.min(100, value));
+          const clampedValue = value == null
+            ? null
+            : Math.round(Math.max(0, Math.min(100, value)) * 10) / 10;
           return (
             <div className="ticket-metric" key={label}>
               <div className="ticket-metric-heading">
