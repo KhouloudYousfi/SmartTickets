@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -23,6 +24,8 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
     private readonly IModelProvider? _modelProvider;
     private readonly IMemoryCache? _dashboardRunCache;
     private readonly TimeProvider _timeProvider;
+    private readonly IAgentMetricsProvider? _agentMetricsProvider;
+    private readonly ISatisfactionHistoricalMetricsProvider? _historicalMetricsProvider;
 
     public SatisfactionDashboardService(
         AppDbContext db,
@@ -30,7 +33,9 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         ILogger<SatisfactionDashboardService> logger,
         IModelProvider? modelProvider = null,
         IMemoryCache? dashboardRunCache = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IAgentMetricsProvider? agentMetricsProvider = null,
+        ISatisfactionHistoricalMetricsProvider? historicalMetricsProvider = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _predictionService = predictionService ?? throw new ArgumentNullException(nameof(predictionService));
@@ -38,6 +43,8 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         _modelProvider = modelProvider;
         _dashboardRunCache = dashboardRunCache;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _agentMetricsProvider = agentMetricsProvider;
+        _historicalMetricsProvider = historicalMetricsProvider;
     }
 
     public async Task<SatisfactionDashboardResponse> GetAsync(
@@ -65,7 +72,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
             if (!string.Equals(
                     cachedRun.ContextFingerprint,
-                    BuildRunFingerprint(normalizedQuery, cachedRun.AsOfUtc),
+                    BuildRunFingerprint(cachedRun.AsOfUtc),
                     StringComparison.Ordinal))
             {
                 throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
@@ -114,18 +121,82 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
 
         var predictions = new List<SatisfactionOperationalPrediction>(tickets.Count);
         var failedPredictions = 0;
-        foreach (var ticket in tickets)
+        var canRunPredictionsInParallel = _agentMetricsProvider is not null
+            && _historicalMetricsProvider is not null
+            && tickets.Count > 1;
+
+        if (canRunPredictionsInParallel)
         {
+            var warmupTicket = tickets.First();
+            await _agentMetricsProvider!.GetMetricsAsync(
+                    warmupTicket.AgentPrincipalId,
+                    now,
+                    warmupTicket.Id,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            await _historicalMetricsProvider!.GetMetricsAsync(
+                    warmupTicket.ClientId,
+                    warmupTicket.AgentPrincipalId,
+                    warmupTicket.CategorieId,
+                    now,
+                    warmupTicket.Id,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (canRunPredictionsInParallel)
+        {
+            var parallelPredictions = new ConcurrentBag<SatisfactionOperationalPrediction>();
+            var parallelOptions = new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8)
+            };
+            var parallelFailures = 0;
+
+            await Parallel.ForEachAsync(
+                tickets,
+                parallelOptions,
+                async (ticket, predictionCancellation) =>
+                {
+                    try
+                    {
+                        var prediction = await _predictionService
+                            .PredictAtAsync(ticket, now, predictionCancellation)
+                            .ConfigureAwait(false);
+                        if (prediction is not null && IsValidPrediction(prediction))
+                        {
+                            parallelPredictions.Add(new SatisfactionOperationalPrediction(ticket, prediction));
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref parallelFailures);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        Interlocked.Increment(ref parallelFailures);
+                    }
+                })
+                .ConfigureAwait(false);
+
+            failedPredictions = parallelFailures;
+            predictions.AddRange(parallelPredictions.OrderBy(item => item.Ticket.Id));
+        }
+        else
+        {
+            foreach (var ticket in tickets)
+            {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var prediction = cancellationToken.CanBeCanceled
-                    ? await _predictionService
-                        .PredictAtAsync(ticket, now, cancellationToken)
-                        .ConfigureAwait(false)
-                    : await _predictionService
-                        .PredictAtAsync(ticket, now)
-                        .ConfigureAwait(false);
+                var prediction = await _predictionService
+                    .PredictAtAsync(ticket, now, cancellationToken)
+                    .ConfigureAwait(false);
 
                 if (prediction is not null && IsValidPrediction(prediction))
                 {
@@ -159,6 +230,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
                     "Prédiction Satisfaction indisponible pour le ticket {TicketId}.",
                     ticket.Id);
             }
+        }
         }
 
         var analyzed = predictions.Count;
@@ -303,7 +375,7 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
                     predictions,
                     now,
                     expiresAtUtc,
-                    BuildRunFingerprint(normalizedQuery, now)),
+                    BuildRunFingerprint(now)),
                 new MemoryCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow = DashboardRunLifetime
@@ -366,12 +438,19 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             MinimumDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Min(),
             MaximumDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Max(),
             MeanDisplayedScore = displayedScores.Count == 0 ? null : displayedScores.Average(),
-            CountBelow2_5 = displayedScores.Count(score => score < SatisfactionBusinessRules.LowSatisfactionThreshold),
-            Count2_5ToLessThan3_5 = displayedScores.Count(score =>
+            CountBelow2 = displayedScores.Count(score =>
+                score < SatisfactionBusinessRules.VeryLowSatisfactionThreshold),
+            Count2ToLessThan3 = displayedScores.Count(score =>
+                score >= SatisfactionBusinessRules.VeryLowSatisfactionThreshold
+                && score < SatisfactionBusinessRules.LowSatisfactionThreshold),
+            Count3ToLessThan4 = displayedScores.Count(score =>
                 score >= SatisfactionBusinessRules.LowSatisfactionThreshold
                 && score < SatisfactionBusinessRules.SatisfiedSatisfactionThreshold),
-            CountAtLeast3_5 = displayedScores.Count(score =>
-                score >= SatisfactionBusinessRules.SatisfiedSatisfactionThreshold)
+            Count4ToLessThan5 = displayedScores.Count(score =>
+                score >= SatisfactionBusinessRules.SatisfiedSatisfactionThreshold
+                && score < SatisfactionBusinessRules.VerySatisfiedSatisfactionThreshold),
+            CountAt5 = displayedScores.Count(score =>
+                score == SatisfactionBusinessRules.VerySatisfiedSatisfactionThreshold)
         };
     }
 
@@ -409,7 +488,14 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
     private static IReadOnlyList<SatisfactionDistributionItem> BuildDistribution(
         IReadOnlyCollection<SatisfactionOperationalPrediction> predictions)
     {
-        var levels = new[] { "Insatisfait", "Neutre", "Satisfait" };
+        var levels = new[]
+        {
+            "Très satisfait",
+            "Satisfait",
+            "Neutre",
+            "Insatisfait",
+            "Très insatisfait"
+        };
 
         var total = predictions.Count;
         return levels.Select(level =>
@@ -484,7 +570,8 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             (Label: "[3.0,3.5)", Lower: 3.0d, Upper: 3.5d),
             (Label: "[3.5,4.0)", Lower: 3.5d, Upper: 4.0d),
             (Label: "[4.0,4.5)", Lower: 4.0d, Upper: 4.5d),
-            (Label: "[4.5,5.0]", Lower: 4.5d, Upper: 5.0d)
+            (Label: "[4.5,5.0)", Lower: 4.5d, Upper: 5.0d),
+            (Label: "[5.0,5.0]", Lower: 5.0d, Upper: 5.0d)
         };
 
         var total = predictions.Count;
@@ -493,9 +580,9 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
             var count = predictions.Count(item =>
             {
                 var value = item.Prediction.NotePredite;
-                if (Math.Abs(bucket.Upper - 5.0d) < 0.0001)
+                if (bucket.Label == "[5.0,5.0]")
                 {
-                    return value >= bucket.Lower && value <= bucket.Upper;
+                    return value == 5d;
                 }
 
                 return value >= bucket.Lower && value < bucket.Upper;
@@ -514,7 +601,14 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         IReadOnlyCollection<SatisfactionOperationalPrediction> predictions)
     {
         var priorities = new[] { "Low", "Medium", "High", "Critical" };
-        var levels = new[] { "Insatisfait", "Neutre", "Satisfait" };
+        var levels = new[]
+        {
+            "Très insatisfait",
+            "Insatisfait",
+            "Neutre",
+            "Satisfait",
+            "Très satisfait"
+        };
 
         var rows = new List<SatisfactionPriorityCell>();
         foreach (var level in levels)
@@ -740,17 +834,8 @@ public sealed class SatisfactionDashboardService : ISatisfactionDashboardService
         return monthlyAverages.Count == 0 ? null : monthlyAverages.Average();
     }
 
-    private static string BuildRunFingerprint(SatisfactionTicketQuery query, DateTime asOfUtc) =>
-        string.Join("|",
-            query.PageSize,
-            query.Search?.Trim(),
-            query.SatisfactionLevel?.Trim(),
-            query.Category?.Trim(),
-            query.Agent?.Trim(),
-            query.Priority?.Trim(),
-            query.Sort,
-            query.SortDirection,
-            asOfUtc.ToString("O", CultureInfo.InvariantCulture));
+    private static string BuildRunFingerprint(DateTime asOfUtc) =>
+        asOfUtc.ToString("O", CultureInfo.InvariantCulture);
 
     private static SatisfactionDashboardResponse WithRiskPage(
         SatisfactionDashboardResponse response,

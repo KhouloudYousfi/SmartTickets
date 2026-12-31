@@ -1,0 +1,7 @@
+{
+  "name": "smart-tickets",
+  "private": true,
+  "scripts": {
+    "test": "npm --prefix ./smart-tickets-client run test"
+  }
+}

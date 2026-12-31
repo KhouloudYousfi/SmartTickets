@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Satisfaction from '../pages/analytics/Satisfaction';
 import { predictionsApi } from '../api/predictionsApi';
 import type { SatisfactionDashboardResponse } from '../types/predictions';
 import {
   buildSatisfactionDashboardDataContract,
   buildSatisfactionDistributionData,
+  buildPredictedRatingData,
   buildSatisfactionScoreData,
 } from '../pages/analytics/satisfactionDashboardContract';
 
@@ -54,15 +55,17 @@ const dashboard: SatisfactionDashboardResponse = {
   failedPredictions: 0,
   predictionPopulationCount: 2,
   predictionDistribution: [
+    { level: 'Très satisfait', count: 0, percentage: 0 },
+    { level: 'Satisfait', count: 0, percentage: 0 },
+    { level: 'Neutre', count: 1, percentage: 50 },
     { level: 'Insatisfait', count: 1, percentage: 50 },
-    { level: 'Neutre', count: 0, percentage: 0 },
-    { level: 'Satisfait', count: 1, percentage: 50 },
+    { level: 'Très insatisfait', count: 0, percentage: 0 },
   ],
   riskTicketCount: 1,
   isPartialResult: false,
   kpis: {
     ticketsAnalyzed: 2,
-    averagePredictedSatisfaction: 2.995,
+    averagePredictedSatisfaction: 3.2,
     lowSatisfactionTickets: 1,
     lowSatisfactionRate: 0.5,
     atRiskTickets: 1,
@@ -70,26 +73,40 @@ const dashboard: SatisfactionDashboardResponse = {
     trend: 'InsufficientData',
   },
   distribution: [
+    { level: 'Très satisfait', count: 0, percentage: 0 },
+    { level: 'Satisfait', count: 0, percentage: 0 },
+    { level: 'Neutre', count: 1, percentage: 50 },
     { level: 'Insatisfait', count: 1, percentage: 50 },
-    { level: 'Neutre', count: 0, percentage: 0 },
-    { level: 'Satisfait', count: 1, percentage: 50 },
+    { level: 'Très insatisfait', count: 0, percentage: 0 },
   ],
-  byCategory: [{ name: 'Infrastructure', analyzedTickets: 2, averagePredictedSatisfaction: 2.995, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
-  byAgent: [{ name: 'Non assigné', analyzedTickets: 2, averagePredictedSatisfaction: 2.995, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
+  byCategory: [{ name: 'Infrastructure', analyzedTickets: 2, averagePredictedSatisfaction: 3.2, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
+  byAgent: [{ name: 'Non assigné', analyzedTickets: 2, averagePredictedSatisfaction: 3.2, lowSatisfactionTickets: 1, lowSatisfactionRate: 0.5 }],
   trendPoints: [],
-  scoreDistribution: [{ label: '[2.0,2.5)', count: 1, percentage: 50 }, { label: '[3.5,4.0)', count: 1, percentage: 50 }],
+  scoreDistribution: [
+    { label: '[1.0,1.5)', count: 0, percentage: 0 },
+    { label: '[1.5,2.0)', count: 0, percentage: 0 },
+    { label: '[2.0,2.5)', count: 0, percentage: 0 },
+    { label: '[2.5,3.0)', count: 1, percentage: 50 },
+    { label: '[3.0,3.5)', count: 0, percentage: 0 },
+    { label: '[3.5,4.0)', count: 1, percentage: 50 },
+    { label: '[4.0,4.5)', count: 0, percentage: 0 },
+    { label: '[4.5,5.0)', count: 0, percentage: 0 },
+    { label: '[5.0,5.0]', count: 0, percentage: 0 },
+  ],
   scoreDiagnostics: {
     predictionCount: 2,
     rawScoreCount: 2,
-    minimumRawScore: 2.49,
+    minimumRawScore: 2.9,
     maximumRawScore: 3.5,
-    meanRawScore: 2.995,
-    minimumDisplayedScore: 2.49,
+    meanRawScore: 3.2,
+    minimumDisplayedScore: 2.9,
     maximumDisplayedScore: 3.5,
-    meanDisplayedScore: 2.995,
-    countBelow2_5: 1,
-    count2_5ToLessThan3_5: 0,
-    countAtLeast3_5: 1,
+    meanDisplayedScore: 3.2,
+    countBelow2: 0,
+    count2ToLessThan3: 1,
+    count3ToLessThan4: 1,
+    count4ToLessThan5: 0,
+    countAt5: 0,
   },
   clientTrends: {
     previousPeriodStart: '2026-05',
@@ -101,7 +118,7 @@ const dashboard: SatisfactionDashboardResponse = {
       { clientId: 2, clientName: 'Client Beta', previousAverage: 3.5, previousNoteCount: 10, recentAverage: 4.2, recentNoteCount: 9, changeInAverage: 0.7 },
     ],
   },
-  satisfactionByPriority: (['Insatisfait', 'Neutre', 'Satisfait'] as const).flatMap((satisfactionLevel) =>
+  satisfactionByPriority: (['Très insatisfait', 'Insatisfait', 'Neutre', 'Satisfait', 'Très satisfait'] as const).flatMap((satisfactionLevel) =>
     ['Low', 'Medium', 'High', 'Critical'].map((priority) => ({
       satisfactionLevel,
       priority,
@@ -111,7 +128,7 @@ const dashboard: SatisfactionDashboardResponse = {
     })),
   ),
   riskTickets: {
-    items: [{ ticketId: 1, ticketReference: 'Network outage', date: null, client: 'Client', category: 'Infrastructure', agent: 'Non assigné', priority: 'High', predictedSatisfaction: 2.49, satisfactionLevel: 'Insatisfait', threshold: 2.5, distanceToThreshold: -0.01, actualSatisfaction: null }],
+    items: [{ ticketId: 1, ticketReference: 'Network outage', date: null, client: 'Client', category: 'Infrastructure', agent: 'Non assigné', priority: 'High', predictedSatisfaction: 2.9, satisfactionLevel: 'Insatisfait', threshold: 3, distanceToThreshold: -0.1, actualSatisfaction: null }],
     totalCount: 1,
     page: 1,
     pageSize: 20,
@@ -129,6 +146,32 @@ const dashboard: SatisfactionDashboardResponse = {
 
 describe('Satisfaction', () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.useRealTimers());
+
+  it('regroupe les histogrammes existants en cinq notes, y compris les catégories nulles', () => {
+    const data = buildPredictedRatingData([
+      { label: '[1.0,1.5)', count: 1, percentage: 10 },
+      { label: '[1.5,2.0)', count: 2, percentage: 10 },
+      { label: '[2.0,2.5)', count: 3, percentage: 10 },
+      { label: '[2.5,3.0)', count: 4, percentage: 10 },
+      { label: '[3.0,3.5)', count: 5, percentage: 10 },
+      { label: '[3.5,4.0)', count: 6, percentage: 10 },
+      { label: '[4.0,4.5)', count: 7, percentage: 10 },
+      { label: '[4.5,5.0)', count: 8, percentage: 10 },
+      { label: '[5.0,5.0]', count: 9, percentage: 10 },
+    ]);
+
+    expect(data.labels).toEqual([
+      'Note 5 : Très satisfait',
+      'Note 4 : Satisfait',
+      'Note 3 : Neutre',
+      'Note 2 : Insatisfait',
+      'Note 1 : Très insatisfait',
+    ]);
+    expect(data.values).toEqual([9, 15, 11, 7, 3]);
+    expect(data.total).toBe(45);
+    expect(buildPredictedRatingData([]).values).toEqual([0, 0, 0, 0, 0]);
+  });
 
   it('renders the historical comparison, prediction charts and risk table without the removed historical summary blocks', async () => {
     vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue(dashboard);
@@ -152,6 +195,8 @@ describe('Satisfaction', () => {
     expect(historyGroup?.contains(document.getElementById('satisfaction-client-trends'))).toBe(false);
     expect(predictionsGroup?.contains(document.getElementById('satisfaction-monthly-history'))).toBe(false);
     expect(document.getElementById('satisfaction-risk-tickets')).toHaveTextContent("Tickets prédits à risque d'insatisfaction");
+    expect(document.getElementById('satisfaction-model')).toBeNull();
+    expect(screen.queryByText('Performance du modèle')).not.toBeInTheDocument();
     const ticketReviewGroup = document.getElementById('satisfaction-ticket-review');
     expect(ticketReviewGroup?.contains(document.getElementById('satisfaction-filters'))).toBe(true);
     expect(ticketReviewGroup?.contains(document.getElementById('satisfaction-risk-tickets'))).toBe(true);
@@ -161,7 +206,6 @@ describe('Satisfaction', () => {
       'satisfaction-prediction-analysis',
       'satisfaction-history',
       'satisfaction-ticket-review',
-      'satisfaction-model',
     ].map((id) => document.getElementById(id));
     expect(satisfactionAnchors.every(Boolean)).toBe(true);
     for (let index = 1; index < satisfactionAnchors.length; index += 1) {
@@ -182,12 +226,15 @@ describe('Satisfaction', () => {
       expect(screen.getAllByText(title).length).toBeGreaterThan(0);
     }
     const scoreChartData = await screen.findByTestId('satisfaction-score-chart-data');
-    expect(scoreChartData).toHaveAttribute('data-labels', '[2.0,2.5)|[3.5,4.0)');
-    expect(scoreChartData).toHaveAttribute('data-values', '1,1');
+    expect(scoreChartData).toHaveAttribute('data-labels', '[1.0,1.5)|[1.5,2.0)|[2.0,2.5)|[2.5,3.0)|[3.0,3.5)|[3.5,4.0)|[4.0,4.5)|[4.5,5.0)|[5.0,5.0]');
+    expect(scoreChartData).toHaveAttribute('data-values', '0,0,0,1,0,1,0,0,0');
     expect(scoreChartData).toHaveAttribute('data-total', '2');
     const scoreChart = scoreChartData.querySelector('[data-testid="doughnut-chart"]');
-    expect(scoreChart).toHaveAttribute('data-labels', '[2.0,2.5)|[3.5,4.0)');
-    expect(scoreChart).toHaveAttribute('data-values', '1,1');
+    expect(scoreChart).toHaveAttribute('data-labels', '[1.0,1.5)|[1.5,2.0)|[2.0,2.5)|[2.5,3.0)|[3.0,3.5)|[3.5,4.0)|[4.0,4.5)|[4.5,5.0)|[5.0,5.0]');
+    expect(scoreChart).toHaveAttribute('data-values', '0,0,0,1,0,1,0,0,0');
+    const ratingChart = await screen.findByTestId('satisfaction-distribution-data');
+    expect(ratingChart).toHaveAttribute('data-labels', 'Note 5 : Très satisfait|Note 4 : Satisfait|Note 3 : Neutre|Note 2 : Insatisfait|Note 1 : Très insatisfait');
+    expect(ratingChart).toHaveAttribute('data-values', '0,0,1,1,0');
     const agentCard = screen.getByRole('heading', { name: 'Satisfaction prédite par agent' }).closest('section');
     expect(agentCard?.querySelector('.dashboard-chart-plot')).toBeInTheDocument();
     for (const label of [
@@ -254,14 +301,16 @@ describe('Satisfaction', () => {
 
     const row = (await screen.findByRole('button', { name: 'Ouvrir les détails du ticket Network outage' })).closest('tr');
     if (!row) throw new Error('Ticket row is missing from the satisfaction table.');
+    expect(row).toHaveTextContent('2.9 / 5');
+    expect(row).toHaveTextContent('Insatisfait');
     fireEvent.click(row.children[2]!);
     const dialog = screen.getByRole('dialog', { name: "Détails du ticket à risque d'insatisfaction" });
     expect(dialog).toHaveTextContent('Client');
     expect(dialog).toHaveTextContent('Infrastructure');
     expect(dialog).toHaveTextContent('Insatisfait');
-    expect(dialog).toHaveTextContent('Note réellement enregistrée');
+    expect(dialog).not.toHaveTextContent('Note réellement enregistrée');
     expect(dialog).toHaveTextContent('Seuil de satisfaction');
-    expect(screen.getByRole('progressbar', { name: 'Satisfaction prédite' })).toHaveAttribute('aria-valuenow', '49.8');
+    expect(screen.getByRole('progressbar', { name: 'Satisfaction prédite' })).toHaveAttribute('aria-valuenow', '58');
   });
 
   it('limits the agent satisfaction chart to the selected top N while keeping its card height fixed', async () => {
@@ -303,21 +352,40 @@ describe('Satisfaction', () => {
         atRiskTickets: 1,
       },
       distribution: [
-        { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
-        { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 329, percentage: 329 * 100 / 430 },
+        { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
+        { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
       ],
       predictionDistribution: [
-        { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
-        { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 329, percentage: 329 * 100 / 430 },
+        { level: 'Neutre', count: 100, percentage: 100 * 100 / 430 },
+        { level: 'Insatisfait', count: 1, percentage: 100 / 430 },
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
       ],
-      scoreDiagnostics: { ...dashboard.scoreDiagnostics, predictionCount: 430, rawScoreCount: 430, countBelow2_5: 1, count2_5ToLessThan3_5: 100, countAtLeast3_5: 329 },
-      scoreDistribution: Array.from({ length: 8 }, (_, index) => ({
-        label: `bucket-${index}`,
-        count: index === 0 ? 430 : 0,
-        percentage: index === 0 ? 100 : 0,
-      })),
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        predictionCount: 430,
+        rawScoreCount: 430,
+        countBelow2: 0,
+        count2ToLessThan3: 1,
+        count3ToLessThan4: 100,
+        count4ToLessThan5: 329,
+        countAt5: 0,
+      },
+      scoreDistribution: [
+        { label: '[1.0,1.5)', count: 0, percentage: 0 },
+        { label: '[1.5,2.0)', count: 0, percentage: 0 },
+        { label: '[2.0,2.5)', count: 1, percentage: 100 / 430 },
+        { label: '[2.5,3.0)', count: 0, percentage: 0 },
+        { label: '[3.0,3.5)', count: 0, percentage: 0 },
+        { label: '[3.5,4.0)', count: 100, percentage: 100 * 100 / 430 },
+        { label: '[4.0,4.5)', count: 200, percentage: 200 * 100 / 430 },
+        { label: '[4.5,5.0)', count: 129, percentage: 129 * 100 / 430 },
+        { label: '[5.0,5.0]', count: 0, percentage: 0 },
+      ],
       riskTickets: {
         ...dashboard.riskTickets,
         totalCount: 1,
@@ -333,21 +401,23 @@ describe('Satisfaction', () => {
     expect(population).toHaveAttribute('data-predictions', '430');
     expect(population).toHaveAttribute('data-risk-tickets', '1');
     expect(population).toHaveAttribute('data-distribution-total', '430');
-    expect(population).toHaveAttribute('data-distribution-label-count', '3');
-    expect(population).toHaveAttribute('data-distribution-values', '329,100,1');
+    expect(population).toHaveAttribute('data-distribution-label-count', '5');
+    expect(population).toHaveAttribute('data-distribution-values', '0,329,100,1,0');
     const distributionChart = await screen.findByTestId('satisfaction-distribution-data');
     expect(distributionChart).toHaveAttribute('data-source-population', '430');
     expect(distributionChart).toHaveAttribute('data-total', '430');
-    expect(distributionChart).toHaveAttribute('data-label-count', '3');
-    expect(distributionChart).toHaveAttribute('data-value-count', '3');
+    expect(distributionChart).toHaveAttribute('data-label-count', '5');
+    expect(distributionChart).toHaveAttribute('data-value-count', '5');
     expect((distributionChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(430);
     const levelBars = distributionChart.querySelectorAll('.mt-1.h-3 > div');
     expect(levelBars[0]).toHaveStyle({ backgroundColor: 'rgb(207, 116, 64)' });
-    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(169, 154, 136)' });
-    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
+    expect(levelBars[1]).toHaveStyle({ backgroundColor: 'rgb(207, 116, 64)' });
+    expect(levelBars[2]).toHaveStyle({ backgroundColor: 'rgb(169, 154, 136)' });
+    expect(levelBars[3]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
+    expect(levelBars[4]).toHaveStyle({ backgroundColor: 'rgb(201, 130, 88)' });
     expect(population).toHaveAttribute('data-score-bin-total', '430');
-    expect(population).toHaveAttribute('data-score-label-count', '8');
-    expect(population).toHaveAttribute('data-score-bin-values', '430,0,0,0,0,0,0,0');
+    expect(population).toHaveAttribute('data-score-label-count', '9');
+    expect(population).toHaveAttribute('data-score-bin-values', '0,0,1,0,0,100,200,129,0');
     expect(population).toHaveAttribute('data-prediction-rows', '430');
     expect(population).toHaveAttribute('data-risk-table-rows', '1');
     expect(population).toBeEmptyDOMElement();
@@ -357,10 +427,32 @@ describe('Satisfaction', () => {
     const contract = buildSatisfactionDashboardDataContract(allPredictions);
     expect(contract.isConsistent).toBe(true);
     expect(buildSatisfactionDistributionData(allPredictions.distribution)).toMatchObject({
-      labels: ['Insatisfait', 'Neutre', 'Satisfait'],
+      labels: ['Très satisfait', 'Satisfait', 'Neutre', 'Insatisfait', 'Très insatisfait'],
       total: 430,
     });
+    expect(buildPredictedRatingData(allPredictions.scoreDistribution).values).toEqual([0, 329, 100, 1, 0]);
     expect(buildSatisfactionScoreData(allPredictions.scoreDistribution).total).toBe(430);
+  });
+
+  it('keeps the genuine risk tickets visible when optional raw prediction diagnostics are absent', async () => {
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue({
+      ...dashboard,
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        rawScoreCount: 0,
+        minimumRawScore: null,
+        maximumRawScore: null,
+        meanRawScore: null,
+      },
+    });
+
+    render(<Satisfaction />);
+
+    expect(await screen.findByTestId('satisfaction-population-contract')).toBeEmptyDOMElement();
+    expect(await screen.findByTestId('satisfaction-distribution-data')).toHaveAttribute('data-label-count', '5');
+    expect(await screen.findByTestId('satisfaction-risk-table')).toHaveAttribute('data-row-count', '1');
+    expect(screen.getByText('Network outage')).toBeInTheDocument();
+    expect(screen.getByText('2.9 / 5')).toBeInTheDocument();
   });
 
   it('keeps the prediction population and charts when there are no risk tickets', async () => {
@@ -369,21 +461,27 @@ describe('Satisfaction', () => {
       riskTicketCount: 0,
       kpis: { ...dashboard.kpis, lowSatisfactionTickets: 0, lowSatisfactionRate: 0, atRiskTickets: 0 },
       predictionDistribution: [
-        { level: 'Insatisfait', count: 0, percentage: 0 },
-        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Insatisfait', count: 0, percentage: 0 },
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
       ],
       distribution: [
-        { level: 'Insatisfait', count: 0, percentage: 0 },
-        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Insatisfait', count: 0, percentage: 0 },
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
       ],
       scoreDistribution: [{ label: '[3.0,3.5)', count: 2, percentage: 100 }],
       scoreDiagnostics: {
         ...dashboard.scoreDiagnostics,
-        countBelow2_5: 0,
-        count2_5ToLessThan3_5: 2,
-        countAtLeast3_5: 0,
+        countBelow2: 0,
+        count2ToLessThan3: 0,
+        count3ToLessThan4: 2,
+        count4ToLessThan5: 0,
+        countAt5: 0,
       },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
     });
@@ -396,17 +494,29 @@ describe('Satisfaction', () => {
     expect(population).toHaveAttribute('data-distribution-total', '2');
     expect(population).toHaveAttribute('data-score-bin-total', '2');
     expect(population).toHaveAttribute('data-risk-table-rows', '0');
+    const ratingChart = await screen.findByTestId('satisfaction-distribution-data');
+    expect(ratingChart).toHaveAttribute('data-label-count', '5');
+    expect(ratingChart).toHaveAttribute('data-values', '0,0,2,0,0');
     expect(buildSatisfactionDashboardDataContract({
       ...dashboard,
       riskTicketCount: 0,
       kpis: { ...dashboard.kpis, ticketsAnalyzed: 2, lowSatisfactionTickets: 0, atRiskTickets: 0 },
       predictionDistribution: [
-        { level: 'Insatisfait', count: 0, percentage: 0 },
-        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Neutre', count: 2, percentage: 100 },
+        { level: 'Insatisfait', count: 0, percentage: 0 },
+        { level: 'Très insatisfait', count: 0, percentage: 0 },
       ],
       scoreDistribution: [{ label: '[3.0,3.5)', count: 2, percentage: 100 }],
-      scoreDiagnostics: { ...dashboard.scoreDiagnostics, countBelow2_5: 0, count2_5ToLessThan3_5: 2, countAtLeast3_5: 0 },
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        countBelow2: 0,
+        count2ToLessThan3: 0,
+        count3ToLessThan4: 2,
+        count4ToLessThan5: 0,
+        countAt5: 0,
+      },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
     }).isConsistent).toBe(true);
   });
@@ -426,9 +536,11 @@ describe('Satisfaction', () => {
         ...dashboard.scoreDiagnostics,
         predictionCount: 0,
         rawScoreCount: 0,
-        countBelow2_5: 0,
-        count2_5ToLessThan3_5: 0,
-        countAtLeast3_5: 0,
+        countBelow2: 0,
+        count2ToLessThan3: 0,
+        count3ToLessThan4: 0,
+        count4ToLessThan5: 0,
+        countAt5: 0,
       },
       kpis: { ...dashboard.kpis, ticketsAnalyzed: 0, lowSatisfactionTickets: 0, atRiskTickets: 0 },
       riskTickets: { ...dashboard.riskTickets, items: [], totalCount: 0, totalPages: 0 },
@@ -437,6 +549,9 @@ describe('Satisfaction', () => {
     render(<Satisfaction />);
 
     expect(await screen.findByText('Aucune prédiction valide disponible.')).toBeInTheDocument();
+    const ratingChart = await screen.findByTestId('satisfaction-distribution-data');
+    expect(ratingChart).toHaveAttribute('data-labels', 'Note 5 : Très satisfait|Note 4 : Satisfait|Note 3 : Neutre|Note 2 : Insatisfait|Note 1 : Très insatisfait');
+    expect(ratingChart).toHaveAttribute('data-values', '0,0,0,0,0');
     expect(screen.queryByText('Aucun ticket à risque parmi les prédictions actuelles.')).not.toBeInTheDocument();
   });
 
@@ -453,7 +568,10 @@ describe('Satisfaction', () => {
   });
 
   it('transmits search, filters, sorting and page size and resets to page one', async () => {
-    vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue(dashboard);
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue({
+      ...dashboard,
+      dashboardRunId: 'satisfaction-run',
+    });
     render(<Satisfaction />);
     await screen.findByText('Prédictions de satisfaction');
     const level = screen.getByLabelText('Niveau');
@@ -487,7 +605,96 @@ describe('Satisfaction', () => {
       const calls = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls;
       expect(calls.some(([query]) => query?.search === 'client' && query.page === 1)).toBe(true);
     });
+    await waitFor(() => {
+      expect(vi.mocked(predictionsApi.getSatisfactionDashboard)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ dashboardRunId: 'satisfaction-run' }),
+        expect.any(AbortSignal),
+      );
+    });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres de satisfaction' }));
+    await waitFor(() => {
+      const calls = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls;
+      expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({
+        page: 1,
+        pageSize: 20,
+        search: undefined,
+        satisfactionLevel: undefined,
+        category: undefined,
+        agent: undefined,
+        priority: undefined,
+        sort: 'predictedSatisfaction',
+        sortDirection: 'asc',
+      }));
+    });
+    expect(search).toHaveValue('');
+    expect(category).toHaveValue('');
+    expect(priority).toHaveValue('');
+  });
+
+  it('debounces search before resetting pagination to avoid a stale extra request', async () => {
+    const predictionDistribution = dashboard.predictionDistribution.map((item) => ({
+      ...item,
+      count: item.level === 'Insatisfait' ? 21 : 0,
+      percentage: item.level === 'Insatisfait' ? 100 : 0,
+    }));
+    const pageOne: SatisfactionDashboardResponse = {
+      ...dashboard,
+      totalEligible: 21,
+      successfulPredictions: 21,
+      predictionPopulationCount: 21,
+      predictionDistribution,
+      distribution: predictionDistribution,
+      riskTicketCount: 21,
+      kpis: {
+        ...dashboard.kpis,
+        ticketsAnalyzed: 21,
+        lowSatisfactionTickets: 21,
+        lowSatisfactionRate: 1,
+        atRiskTickets: 21,
+      },
+      scoreDistribution: [{ label: '[2.5,3.0)', count: 21, percentage: 100 }],
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        predictionCount: 21,
+        rawScoreCount: 21,
+        countBelow2: 0,
+        count2ToLessThan3: 21,
+        count3ToLessThan4: 0,
+        count4ToLessThan5: 0,
+        countAt5: 0,
+      },
+      riskTickets: { ...dashboard.riskTickets, totalCount: 21, pageSize: 20, totalPages: 2 },
+    };
+    const pageTwo: SatisfactionDashboardResponse = {
+      ...pageOne,
+      riskTickets: {
+        ...pageOne.riskTickets,
+        items: [{ ...pageOne.riskTickets.items[0]!, ticketId: 2, ticketReference: 'Ticket 2' }],
+        page: 2,
+      },
+    };
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockImplementation(async (query) =>
+      query?.page === 2 ? pageTwo : pageOne);
+    render(<Satisfaction />);
+
+    await screen.findByLabelText('Taille de page');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Page suivante' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+    await waitFor(() => expect(screen.getByText(/Page 2 \/ 2/)).toBeInTheDocument());
+    const callsBeforeSearch = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Recherche des tickets de satisfaction'), { target: { value: 'ticket' } });
+
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    });
+    expect(predictionsApi.getSatisfactionDashboard).toHaveBeenCalledTimes(callsBeforeSearch);
+
+    await waitFor(() => {
+      const calls = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls;
+      expect(calls).toHaveLength(callsBeforeSearch + 1);
+      expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({ search: 'ticket', page: 1 }));
+    }, { timeout: 2_000 });
   });
 
   it('renders explicit API errors and hides the manual refresh control', async () => {
@@ -535,9 +742,11 @@ describe('Satisfaction', () => {
         rawScoreCount: 20,
         meanRawScore: 2.95,
         meanDisplayedScore: 2.95,
-        countBelow2_5: 11,
-        count2_5ToLessThan3_5: 9,
-        countAtLeast3_5: 0,
+        countBelow2: 0,
+        count2ToLessThan3: 11,
+        count3ToLessThan4: 9,
+        count4ToLessThan5: 0,
+        countAt5: 0,
       },
       riskTickets: {
         items: riskItems.slice(0, 10),
@@ -588,6 +797,8 @@ describe('Satisfaction', () => {
       ...dashboard.riskTickets.items[0],
       ticketId: index + 1,
       ticketReference: `Ticket ${index + 1}`,
+      predictedSatisfaction: 1.75,
+      satisfactionLevel: 'Très insatisfait' as const,
     }));
     const pageOne: SatisfactionDashboardResponse = {
       ...dashboard,
@@ -597,23 +808,29 @@ describe('Satisfaction', () => {
       predictionPopulationCount: 11,
       riskTicketCount: 11,
       predictionDistribution: [
-        { level: 'Insatisfait', count: 11, percentage: 100 },
-        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Insatisfait', count: 0, percentage: 0 },
+        { level: 'Très insatisfait', count: 11, percentage: 100 },
       ],
       distribution: [
-        { level: 'Insatisfait', count: 11, percentage: 100 },
-        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Très satisfait', count: 0, percentage: 0 },
         { level: 'Satisfait', count: 0, percentage: 0 },
+        { level: 'Neutre', count: 0, percentage: 0 },
+        { level: 'Insatisfait', count: 0, percentage: 0 },
+        { level: 'Très insatisfait', count: 11, percentage: 100 },
       ],
-      scoreDistribution: [{ label: '[2.0,2.5)', count: 11, percentage: 100 }],
+      scoreDistribution: [{ label: '[1.5,2.0)', count: 11, percentage: 100 }],
       scoreDiagnostics: {
         ...dashboard.scoreDiagnostics,
         predictionCount: 11,
         rawScoreCount: 11,
-        countBelow2_5: 11,
-        count2_5ToLessThan3_5: 0,
-        countAtLeast3_5: 0,
+        countBelow2: 11,
+        count2ToLessThan3: 0,
+        count3ToLessThan4: 0,
+        count4ToLessThan5: 0,
+        countAt5: 0,
       },
       kpis: {
         ...dashboard.kpis,
@@ -641,11 +858,19 @@ describe('Satisfaction', () => {
         totalPages: 1,
       },
     };
+    const nowOutOfRange: SatisfactionDashboardResponse = {
+      ...clampedPage,
+      riskTickets: {
+        ...clampedPage.riskTickets,
+        items: [],
+        page: 2,
+      },
+    };
     let clampRequested = false;
     vi.mocked(predictionsApi.getSatisfactionDashboard).mockImplementation(async (query) => {
       if (query?.page === 2) {
         clampRequested = true;
-        return clampedPage;
+        return nowOutOfRange;
       }
       if (clampRequested && query?.dashboardRunId === 'snapshot-1') return clampedPage;
       return pageOne;
@@ -665,6 +890,100 @@ describe('Satisfaction', () => {
         dashboardRunId: 'snapshot-1',
       }));
     });
+  });
+
+  it('does not reload the dashboard just to store its run id', async () => {
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockResolvedValue({
+      ...dashboard,
+      dashboardRunId: 'snapshot-1',
+    });
+    render(<Satisfaction />);
+
+    await screen.findByLabelText('Taille de page');
+    await waitFor(() => expect(predictionsApi.getSatisfactionDashboard).toHaveBeenCalledTimes(1));
+  });
+
+  it('preserves the selected ticket page during periodic refresh without reloading it again', async () => {
+    vi.useFakeTimers();
+    const predictionDistribution = dashboard.predictionDistribution.map((item) => ({
+      ...item,
+      count: item.level === 'Insatisfait' ? 21 : 0,
+      percentage: item.level === 'Insatisfait' ? 100 : 0,
+    }));
+    const firstRunPageOne: SatisfactionDashboardResponse = {
+      ...dashboard,
+      totalEligible: 21,
+      successfulPredictions: 21,
+      predictionPopulationCount: 21,
+      predictionDistribution,
+      distribution: predictionDistribution,
+      riskTicketCount: 21,
+      kpis: { ...dashboard.kpis, ticketsAnalyzed: 21, lowSatisfactionTickets: 21, lowSatisfactionRate: 1, atRiskTickets: 21 },
+      scoreDistribution: [{ label: '[2.5,3.0)', count: 21, percentage: 100 }],
+      scoreDiagnostics: {
+        ...dashboard.scoreDiagnostics,
+        predictionCount: 21,
+        rawScoreCount: 21,
+        countBelow2: 0,
+        count2ToLessThan3: 21,
+        count3ToLessThan4: 0,
+        count4ToLessThan5: 0,
+        countAt5: 0,
+      },
+      dashboardRunId: 'satisfaction-run-1',
+      riskTickets: { ...dashboard.riskTickets, totalCount: 21, totalPages: 2 },
+    };
+    const firstRunPageTwo: SatisfactionDashboardResponse = {
+      ...firstRunPageOne,
+      riskTickets: {
+        ...firstRunPageOne.riskTickets,
+        items: [{ ...dashboard.riskTickets.items[0]!, ticketId: 2, ticketReference: 'Page deux' }],
+        page: 2,
+      },
+    };
+    const refreshedPageTwo: SatisfactionDashboardResponse = {
+      ...firstRunPageTwo,
+      dashboardRunId: 'satisfaction-run-2',
+      riskTickets: {
+        ...firstRunPageTwo.riskTickets,
+        items: [{ ...dashboard.riskTickets.items[0]!, ticketId: 3, ticketReference: 'Page deux actualisée' }],
+      },
+    };
+    vi.mocked(predictionsApi.getSatisfactionDashboard).mockImplementation(async (query) => {
+      if (query?.dashboardRunId === 'satisfaction-run-1' && query?.page === 2) return firstRunPageTwo;
+      if (query?.dashboardRunId === undefined && query?.page === 2) return refreshedPageTwo;
+      return firstRunPageOne;
+    });
+
+    render(<Satisfaction />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('button', { name: 'Page suivante' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/Page 2 \/ 2/)).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const calls = vi.mocked(predictionsApi.getSatisfactionDashboard).mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({
+      page: 2,
+      dashboardRunId: undefined,
+    }));
+    expect(screen.getByText(/Page 2 \/ 2/)).toBeInTheDocument();
+    expect(screen.getByText('Page deux actualisée')).toBeInTheDocument();
   });
 
   it('renders forecast values on their target months and removes the partial-month warning message', async () => {

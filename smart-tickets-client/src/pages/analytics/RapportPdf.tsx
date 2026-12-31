@@ -54,6 +54,8 @@ function clearReportPrint() {
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, LinearScale, LineElement, PointElement, Tooltip, Legend);
 
+const REPORT_FILTER_DEBOUNCE_MS = 300;
+
 type Section = { id: string; title: string; backendIds: string[] };
 const sections: Section[] = [
   { id: 'executive-summary', title: 'Résumé exécutif', backendIds: ['executive-summary'] },
@@ -448,7 +450,7 @@ function RiskTable({ predictiveSla, loading, onPage }: { predictiveSla: ReportRe
       <TicketDetailsMetrics title="Indicateur SLA" metrics={[{
         Icon: ShieldAlert,
         label: 'Probabilité de dépassement',
-        displayValue: Number.isFinite(selectedTicket.probability) && selectedTicket.probability >= 0 && selectedTicket.probability <= 1 ? formatFrenchPercent(selectedTicket.probability * 100) : 'N/A',
+        displayValue: Number.isFinite(selectedTicket.probability) && selectedTicket.probability >= 0 && selectedTicket.probability <= 1 ? formatFrenchPercent(selectedTicket.probability * 100) : 'Non disponible',
         rangeDescription: 'Probabilité issue de la prédiction courante; un verdict observé est une information distincte.',
         value: Number.isFinite(selectedTicket.probability) && selectedTicket.probability >= 0 && selectedTicket.probability <= 1 ? selectedTicket.probability * 100 : null,
       }]} />
@@ -505,14 +507,14 @@ function ReportTables({ report, sectionId, topsisPage = 1, topsisPageSize = 10, 
           { label: 'Client', value: selectedRanking.client || 'Non renseigné', Icon: Building2 },
           { label: 'Catégorie', value: selectedRanking.category || 'Non renseignée', Icon: Tags },
           { label: 'Priorité métier', value: selectedRanking.priority || 'Non renseignée', Icon: CircleDot },
-          { label: 'Durée d’intervention estimée', value: Number.isFinite(selectedRanking.estimatedDurationMinutes) ? `${selectedRanking.estimatedDurationMinutes.toLocaleString('fr-FR')} min` : 'N/A', Icon: Clock3 },
+          { label: 'Durée d’intervention estimée', value: Number.isFinite(selectedRanking.estimatedDurationMinutes) ? `${selectedRanking.estimatedDurationMinutes.toLocaleString('fr-FR')} min` : 'Non disponible', Icon: Clock3 },
           { label: 'Prédiction SLA disponible', value: selectedRanking.slaPredictionAvailable ? 'Oui' : 'Non', Icon: ShieldAlert },
           { label: 'Prédiction de satisfaction disponible', value: selectedRanking.satisfactionPredictionAvailable ? 'Oui' : 'Non', Icon: Smile },
         ]} />
         <TicketDetailsMetrics metrics={[
           { Icon: Gauge, label: 'Score TOPSIS relatif', displayValue: formatFrenchTopsisScore(selectedRanking.proximityCoefficient), rangeDescription: 'Coefficient de proximité pour comparer les tickets, pas une probabilité.', value: selectedRanking.proximityCoefficient >= 0 && selectedRanking.proximityCoefficient <= 1 ? selectedRanking.proximityCoefficient * 100 : null },
-          { Icon: ShieldAlert, label: 'Risque SLA estimé', displayValue: selectedRanking.slaPredictionAvailable ? formatFrenchTopsisScore(selectedRanking.slaRisk) : 'N/A', rangeDescription: 'Estimation prédictive du dépassement SLA.', value: selectedRanking.slaPredictionAvailable && selectedRanking.slaRisk >= 0 && selectedRanking.slaRisk <= 1 ? selectedRanking.slaRisk * 100 : null },
-          { Icon: Smile, label: 'Satisfaction prédite', displayValue: selectedRanking.satisfactionPredictionAvailable ? formatFrenchTopsisSatisfaction(selectedRanking.predictedSatisfaction) : 'N/A', rangeDescription: 'Note prédite sur 5; distincte d’une note réellement enregistrée.', value: selectedRanking.satisfactionPredictionAvailable && selectedRanking.predictedSatisfaction >= 1 && selectedRanking.predictedSatisfaction <= 5 ? selectedRanking.predictedSatisfaction / 5 * 100 : null },
+          { Icon: ShieldAlert, label: 'Risque SLA estimé', displayValue: selectedRanking.slaPredictionAvailable ? formatFrenchTopsisScore(selectedRanking.slaRisk) : 'Non disponible', rangeDescription: 'Estimation prédictive du dépassement SLA.', value: selectedRanking.slaPredictionAvailable && selectedRanking.slaRisk >= 0 && selectedRanking.slaRisk <= 1 ? selectedRanking.slaRisk * 100 : null },
+          { Icon: Smile, label: 'Satisfaction prédite', displayValue: selectedRanking.satisfactionPredictionAvailable ? formatFrenchTopsisSatisfaction(selectedRanking.predictedSatisfaction) : 'Non disponible', rangeDescription: 'Note prédite sur 5; distincte d’une note réellement enregistrée.', value: selectedRanking.satisfactionPredictionAvailable && selectedRanking.predictedSatisfaction >= 1 && selectedRanking.predictedSatisfaction <= 5 ? selectedRanking.predictedSatisfaction / 5 * 100 : null },
         ]} />
         <p className="ticket-receipt-note">Les scores sont des estimations relatives ou prédictives selon l’indicateur; ils ne représentent pas tous une probabilité.</p>
       </TicketDetailsOverlay>}
@@ -552,6 +554,7 @@ export default function RapportPdf() {
       from: request.from,
       to: request.to,
     };
+    setTopsisPage(1);
     const requestId = ++reportRequestId.current;
     reportController.current?.abort();
     const controller = new AbortController();
@@ -591,7 +594,7 @@ export default function RapportPdf() {
     const previous = lastAppliedFilters.current;
     if (previous.from === filters.from && previous.to === filters.to) return;
 
-    const timeout = window.setTimeout(() => { void load({ ...filters, riskTicketPage: 1 }); }, 0);
+    const timeout = window.setTimeout(() => { void load({ ...filters, riskTicketPage: 1 }); }, REPORT_FILTER_DEBOUNCE_MS);
     return () => window.clearTimeout(timeout);
   }, [filters]);
   const sectionData = useMemo(() => {
@@ -605,6 +608,7 @@ export default function RapportPdf() {
       timezone: current.timezone,
       riskTicketPageSize: current.riskTicketPageSize,
     }));
+    setTopsisPage(1);
   };
   const changePage = async (delta: number) => {
     if (!riskTableData) return;
@@ -735,7 +739,7 @@ export default function RapportPdf() {
       setError(cause instanceof Error ? cause.message : 'Impossible de préparer le rapport pour impression.');
     }
   };
-  if (loading && !report) return <main role="status" aria-live="polite" className="min-h-screen bg-[#0A0A0A] p-12 text-slate-200"><RefreshCw aria-hidden="true" className="animate-spin" /><p className="mt-4">Chargement du rapport décisionnel…</p></main>;
+  if (loading && !report) return <main role="status" aria-live="polite" className="report-screen min-h-screen p-12 text-slate-100"><RefreshCw aria-hidden="true" className="animate-spin text-primary" /><p className="mt-4">Chargement du rapport décisionnel…</p></main>;
   return <><main className="report-screen min-h-screen bg-[#0A0A0A] text-slate-100 print:hidden"><div className="report-ticket-frame mx-auto max-w-[1280px] px-3 py-6 sm:px-6 sm:py-8 lg:px-12 lg:py-10">
     <header className="report-ticket-header border-b border-[#202020] bg-[#0A0A0A] pb-8">
       <div className="flex flex-wrap items-start justify-between gap-5">
@@ -756,11 +760,11 @@ export default function RapportPdf() {
         <div id="report-filters" aria-busy={loading || filtersPending} className="report-filter-bar ml-auto flex flex-wrap items-end gap-3 scroll-mt-24">
           <label className="text-xs text-slate-400">
             Du
-            <input type="date" value={filters.from ?? ''} onChange={(event) => setFilters({ ...filters, from: event.target.value || undefined })} className="report-filter-control mt-1 block h-11 rounded-lg border-0 bg-[#101010] px-3 text-sm text-white" />
+            <input type="date" max={filters.to ?? undefined} value={filters.from ?? ''} onChange={(event) => setFilters({ ...filters, from: event.target.value || undefined })} className="report-filter-control mt-1 block h-11 rounded-lg border-0 bg-[#101010] px-3 text-sm text-white" />
           </label>
           <label className="text-xs text-slate-400">
             Au
-            <input type="date" value={filters.to ?? ''} onChange={(event) => setFilters({ ...filters, to: event.target.value || undefined })} className="report-filter-control mt-1 block h-11 rounded-lg border-0 bg-[#101010] px-3 text-sm text-white" />
+            <input type="date" min={filters.from ?? undefined} value={filters.to ?? ''} onChange={(event) => setFilters({ ...filters, to: event.target.value || undefined })} className="report-filter-control mt-1 block h-11 rounded-lg border-0 bg-[#101010] px-3 text-sm text-white" />
           </label>
           <button type="button" onClick={resetFilters} className="report-action-button h-11 rounded-lg bg-[#141414] px-5 text-sm font-semibold text-white transition hover:bg-[#1A1A1A] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#454545]">
             Réinitialiser les filtres
@@ -768,9 +772,7 @@ export default function RapportPdf() {
         </div>
       </div>
     </header>
-    {(loading || filtersPending) && report && <p role="status" className="border border-white/10 bg-white/5 p-4 text-sm text-slate-300">Filtres modifiés ou actualisation en cours; les données affichées proviennent du dernier chargement réussi.</p>}
     {error && <div role="alert" className="flex flex-wrap items-center gap-3 border border-red-400/30 bg-red-500/10 p-5 text-red-200"><AlertCircle aria-hidden="true" />{error}{reportRefreshFailed && report && <p className="basis-full">Le rapport affiché provient du dernier chargement réussi et peut ne pas correspondre aux filtres actuels.</p>}<button type="button" onClick={() => { void load(); }} disabled={loading} className="ml-auto rounded border border-red-200/30 px-3 py-2 text-sm hover:bg-red-200/10 disabled:opacity-50">Réessayer</button></div>}
-    {report && sectionData.some((section) => section.meta?.status === 'PARTIAL' || section.meta?.status === 'NOT_AVAILABLE' || section.meta?.status === 'INSUFFICIENT_DATA') && <aside role="status" className="mt-6 rounded border border-[#7c2d12] bg-[#24130c] p-4 text-sm text-[#f97316]"><p className="font-semibold">Disponibilité des données par section</p><ul className="mt-2 list-disc space-y-1 pl-5">{sectionData.filter((section) => section.meta?.status === 'PARTIAL' || section.meta?.status === 'NOT_AVAILABLE' || section.meta?.status === 'INSUFFICIENT_DATA').map((section) => <li key={section.id}><strong>{section.title} :</strong> {section.meta?.status === 'PARTIAL' ? 'données partiellement disponibles.' : section.meta?.status === 'INSUFFICIENT_DATA' ? 'données insuffisantes pour produire une analyse fiable.' : 'données non disponibles dans le périmètre courant.'}</li>)}</ul></aside>}
     {report && <div className="space-y-16">{sectionData.map((section, index) => { const charts = reportChartsForSection(report, section.id); const analyticalSection = !['executive-summary', 'findings-recommendations', 'action-plan', 'methodology-limitations'].includes(section.id); const showNarrativeBlocks = !['findings-recommendations', 'action-plan', 'methodology-limitations', 'real-satisfaction-notes'].includes(section.id); return <section id={`report-${section.id}`} key={section.id} className={`${index === 0 ? 'rounded-xl bg-[#101010] px-6 py-7 lg:px-10' : 'border-t border-[#202020] pt-10'} scroll-mt-24`}><div><p className="text-xs uppercase tracking-[.25em] text-primary">{String(index + 1).padStart(2, '0')} · {section.title}</p><h2 className="mt-2 text-2xl font-semibold">{section.title}</h2></div>{showNarrativeBlocks && <div className="mt-5 max-w-5xl"><Blocks blocks={section.blocks} analytical={analyticalSection} /></div>}
       {section.id === 'executive-summary' && <><div className="mt-8"><MetricGrid items={ [['Tickets créés dans la période', formatFrenchNumber(report.kpis.totalTickets)], ['Clôturés à date', formatFrenchNumber(report.kpis.closedTickets)], ...(report.kpis.activeTickets > 0 ? [['Actifs à date', formatFrenchNumber(report.kpis.activeTickets)] as [string, string]] : []), ['Clôture avant fin de période', formatClosureRateSummary(report)], ['Résolution moyenne', report.resolution.averageMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.averageMinutes)} min`], ['Résolution médiane', report.resolution.medianMinutes == null ? '—' : `${formatFrenchNumber(report.resolution.medianMinutes)} min`], ['SLA historique', report.sla.complianceRate == null ? '—' : formatFrenchPercent(report.sla.complianceRate)], ['Risque SLA courant', report.predictiveSla.riskRate == null ? '—' : formatFrenchPercent(report.predictiveSla.riskRate)]]} />{(() => { const closure = report.kpis.items.find((item) => item.key === 'ClosureRate'); const lateClosures = closure?.numerator == null ? null : report.kpis.closedTickets - closure.numerator; const creationPeriod = formatReportPeriod(report.metadata.from, report.metadata.to, report.metadata.timeZone); return lateClosures != null && lateClosures > 0 ? <p className="mt-4 text-base leading-7 text-slate-300">{formatFrenchNumber(lateClosures)} tickets supplémentaires ont été clôturés après la fin de la période de création historique; ils appartiennent à la cohorte créée sur la période du {creationPeriod}.</p> : null; })()}</div><AlertPanel alerts={report.alerts} /></>}
       {section.id === 'activity' && <><MetricGrid items={[[ 'Tickets créés dans la période', formatFrenchNumber(report.kpis.totalTickets)], ['Clôturés à date', formatFrenchNumber(report.kpis.closedTickets)], ...(report.kpis.activeTickets > 0 ? [['Actifs à date', formatFrenchNumber(report.kpis.activeTickets)] as [string, string]] : []), ['Clôture avant fin de période', formatClosureRateSummary(report)]]} /><ActivityTable report={report} /></>}
@@ -791,7 +793,7 @@ export default function RapportPdf() {
       </>}
       {section.id === 'action-plan' && <CanonicalItems report={report} kind="actions" />}
       {section.id === 'methodology-limitations' && <Methodology report={report} />}
-    </section>; })}</div>}
+    </section>})}</div>}
   </div></main>{report && <ReportPrintView report={printReportData ?? report} chartNarratives={chartNarratives} />}</>;
 }
 

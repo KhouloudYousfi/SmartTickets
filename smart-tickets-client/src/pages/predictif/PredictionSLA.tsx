@@ -40,7 +40,6 @@ import { useViewportVisible } from '../../components/analytics/useViewportVisibl
 import { DASHBOARD_REFRESH_INTERVALS_MS, useDashboardRefresh } from '../../hooks/useDashboardRefresh';
 import { formatPriorityLabel } from '../../utils/ticketLabels';
 import { formatDateInTimeZone, formatDateTimeInTimeZone } from '../../utils/dateFormatting';
-import AnimatedGauge from '../../components/analytics/AnimatedGauge';
 import ClickableTicketTableRow from '../../components/tickets/ClickableTicketTableRow';
 import {
   buildSlaDashboardDataContract,
@@ -141,17 +140,18 @@ function Kpi({ label, value, detail, Icon }: { label: string; value: ReactNode; 
 }
 
 export default function PredictionSLA() {
-  const [query, setQuery] = useState<SlaRiskTicketQuery>({ page: 1, overduePage: 1, pageSize: PAGE_SIZE, sortBy: 'probability', sortDirection: 'desc' });
+  const [query, setQuery] = useState<Omit<SlaRiskTicketQuery, 'dashboardRunId'>>({ page: 1, overduePage: 1, pageSize: PAGE_SIZE, sortBy: 'probability', sortDirection: 'desc' });
   const [searchInput, setSearchInput] = useState('');
   const [agentTopN, setAgentTopN] = useState(5);
   const [selectedTicket, setSelectedTicket] = useState<SlaRiskTicketItem | null>(null);
+  const dashboardRunIdRef = useRef<string | undefined>(undefined);
 
   const loadDashboard = useCallback(
     (signal: AbortSignal, reason: 'load' | 'interval' | 'visibility' | 'manual') => {
       const refreshRun = reason !== 'load';
       const requestQuery = refreshRun
-        ? { ...query, dashboardRunId: undefined, page: 1, overduePage: 1 }
-        : query;
+        ? { ...query, dashboardRunId: undefined }
+        : { ...query, dashboardRunId: dashboardRunIdRef.current };
       return predictionsApi.getSlaDashboard(requestQuery, signal);
     },
     [query],
@@ -168,15 +168,22 @@ export default function PredictionSLA() {
 
   useEffect(() => {
     if (dashboard?.dashboardRunId) {
-      setQuery((current) => current.dashboardRunId === dashboard.dashboardRunId
-        && current.page === dashboard.riskTickets.page
-        && current.overduePage === dashboard.overdueTickets.page
+      dashboardRunIdRef.current = dashboard.dashboardRunId;
+      const riskPage = Math.min(
+        Math.max(1, dashboard.riskTickets.page),
+        Math.max(1, dashboard.riskTickets.totalPages),
+      );
+      const overduePage = Math.min(
+        Math.max(1, dashboard.overdueTickets.page),
+        Math.max(1, dashboard.overdueTickets.totalPages),
+      );
+      setQuery((current) => current.page === riskPage
+        && current.overduePage === overduePage
         ? current
         : {
           ...current,
-          dashboardRunId: dashboard.dashboardRunId ?? undefined,
-          page: dashboard.riskTickets.page,
-          overduePage: dashboard.overdueTickets.page,
+          page: riskPage,
+          overduePage,
         });
     }
   }, [dashboard]);
@@ -184,9 +191,10 @@ export default function PredictionSLA() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const search = searchInput.trim() || undefined;
-      setQuery((current) => current.search === search
-        ? current
-        : { ...current, dashboardRunId: undefined, search, page: 1, overduePage: 1 });
+      setQuery((current) => {
+        if (current.search === search) return current;
+        return { ...current, search, page: 1, overduePage: 1 };
+      });
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
@@ -200,16 +208,30 @@ export default function PredictionSLA() {
       left.name.localeCompare(right.name)),
     [dashboard],
   );
-  const setQueryValue = <K extends keyof SlaRiskTicketQuery>(key: K, value: SlaRiskTicketQuery[K]) =>
+  const setQueryValue = <K extends keyof Omit<SlaRiskTicketQuery, 'dashboardRunId'>>(key: K, value: Omit<SlaRiskTicketQuery, 'dashboardRunId'>[K]) => {
     setQuery((current) => ({
       ...current,
       [key]: value,
-      dashboardRunId: key === 'page' || key === 'overduePage'
-        ? current.dashboardRunId
-        : undefined,
       page: key === 'page' ? (value as number) : key === 'overduePage' ? current.page : 1,
       overduePage: key === 'overduePage' ? (value as number) : key === 'page' ? current.overduePage : 1,
     }));
+  };
+  const resetFilters = () => {
+    setSearchInput('');
+    setAgentTopN(5);
+    setQuery((current) => current.page === 1
+      && current.overduePage === 1
+      && current.pageSize === PAGE_SIZE
+      && current.sortBy === 'probability'
+      && current.sortDirection === 'desc'
+      && !current.search
+      && !current.riskLevel
+      && !current.category
+      && !current.agent
+      && !current.priority
+      ? current
+      : { page: 1, overduePage: 1, pageSize: PAGE_SIZE, sortBy: 'probability', sortDirection: 'desc' });
+  };
   if (!dashboard) {
     return (
       <div className="flex flex-col gap-6">
@@ -259,7 +281,6 @@ export default function PredictionSLA() {
     (value) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(value)} %`,
   );
   const matrixCells = dashboard.riskByPriority.map((cell) => ({ rowKey: cell.riskLevel, columnKey: cell.priority, count: cell.count }));
-  const performance = dashboard.modelPerformance;
   const dataContract = buildSlaDashboardDataContract(dashboard);
   const hasCurrentSlaPredictions = dataContract.isConsistent && dataContract.futureSupportedPredictionCount > 0;
   const predictionAttempts = dashboard.successfulPredictions + dashboard.failedPredictions;
@@ -353,7 +374,6 @@ export default function PredictionSLA() {
   return <div className="flex flex-col gap-6">
     <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div><h1 className="text-2xl font-bold text-white flex items-center gap-2"><ShieldAlert className="w-7 h-7 text-primary" /> Risque SLA</h1><p className="text-gray-400 text-sm">Risque SLA : estimation future du modèle. Priorité : criticité métier du ticket. Les échéances déjà dépassées sont suivies séparément.</p></div>
-      <button type="button" onClick={refresh} disabled={loading} aria-label="Actualiser le dashboard SLA" className="flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Actualiser</button>
     </header>
 
     {error && <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-200 p-4 rounded-xl flex items-center gap-3"><AlertCircle className="w-5 h-5" />{error}; les données précédentes sont conservées.</div>}
@@ -465,6 +485,7 @@ export default function PredictionSLA() {
         <label className="text-xs text-gray-400">Ordre<select aria-label="Ordre" value={query.sortDirection} onChange={(event) => setQueryValue('sortDirection', event.target.value as SlaRiskTicketQuery['sortDirection'])} className={filterControlClass}><option value="asc">Croissant</option><option value="desc">Décroissant</option></select></label>
         <label className="text-xs text-gray-400">Taille de page<select aria-label="Taille de page" value={query.pageSize} onChange={(event) => setQueryValue('pageSize', Number(event.target.value))} className={filterControlClass}><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></label>
       </div>
+      <button type="button" aria-label="Réinitialiser les filtres SLA" onClick={resetFilters} className="mt-3 rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 transition hover:bg-white/10">Réinitialiser les filtres</button>
       </section>
       <section className="glass-panel mt-4 p-5">
       <h2 className="text-lg font-bold text-white mb-3">Tickets à risque SLA</h2>
@@ -494,32 +515,23 @@ export default function PredictionSLA() {
         { label: 'Agent responsable', value: selectedTicket.agent || 'Non assigné', Icon: UserRound },
         { label: 'Priorité métier', value: formatPriorityLabel(selectedTicket.priority), Icon: Gauge },
         { label: 'État SLA', value: selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Échéance passée; retard réel non établi' : 'Risque futur estimé', Icon: CircleDot },
-        { label: 'Créé le', value: selectedTicket.createdAt ? formatDateTimeInTimeZone(selectedTicket.createdAt) : 'N/A', Icon: Clock3 },
-        { label: 'Durée SLA', value: selectedTicket.slaDurationMinutes == null ? 'N/A' : `${selectedTicket.slaDurationMinutes.toLocaleString('fr-FR')} min`, Icon: Clock3 },
-        { label: 'Échéance calculée', value: selectedTicket.slaDeadline ? formatDateTimeInTimeZone(selectedTicket.slaDeadline) : 'N/A', Icon: ShieldAlert },
-        { label: 'Durée écoulée enregistrée', value: selectedTicket.actualDurationMinutes == null ? 'N/A' : `${selectedTicket.actualDurationMinutes.toLocaleString('fr-FR')} min`, Icon: Clock3 },
-        { label: 'Minutes depuis échéance', value: selectedTicket.overdueMinutes == null ? 'N/A' : `${Math.ceil(selectedTicket.overdueMinutes).toLocaleString('fr-FR')} min`, Icon: Clock3 },
+        { label: 'Créé le', value: selectedTicket.createdAt ? formatDateTimeInTimeZone(selectedTicket.createdAt) : 'Non renseigné', Icon: Clock3 },
+        { label: 'Durée SLA', value: selectedTicket.slaDurationMinutes == null ? 'Non renseignée' : `${selectedTicket.slaDurationMinutes.toLocaleString('fr-FR')} min`, Icon: Clock3 },
+        { label: 'Échéance calculée', value: selectedTicket.slaDeadline ? formatDateTimeInTimeZone(selectedTicket.slaDeadline) : 'Non renseignée', Icon: ShieldAlert },
+        ...(selectedTicket.actualDurationMinutes == null ? [] : [{ label: 'Durée écoulée enregistrée', value: `${selectedTicket.actualDurationMinutes.toLocaleString('fr-FR')} min`, Icon: Clock3 }]),
+        ...(selectedTicket.overdueMinutes == null ? [] : [{ label: 'Minutes depuis échéance', value: `${Math.ceil(selectedTicket.overdueMinutes).toLocaleString('fr-FR')} min`, Icon: Clock3 }]),
         { label: 'Dépassement observé', value: selectedTicket.slaBreachObserved == null ? 'Non renseigné' : selectedTicket.slaBreachObserved ? 'Oui' : 'Non', Icon: CircleDot },
         { label: 'Dépassement prédit', value: selectedTicket.slaBreachPredicted == null ? 'Non renseigné' : selectedTicket.slaBreachPredicted ? 'Oui' : 'Non', Icon: ShieldAlert },
       ]} />
       <TicketDetailsMetrics title="Indicateur SLA" metrics={[{
         Icon: ShieldAlert,
         label: 'Probabilité de dépassement futur',
-        displayValue: selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'N/A' : probabilityPercent(selectedTicket.riskProbability),
+        displayValue: selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Non applicable' : selectedTicket.riskProbability == null ? 'Non disponible' : probabilityPercent(selectedTicket.riskProbability),
         rangeDescription: selectedTicket.operationalStatus === 'ALREADY_OVERDUE' ? 'Échéance passée; aucune probabilité future n’est affichée.' : 'Probabilité estimée par le modèle, distincte d’un dépassement observé.',
         value: selectedTicket.operationalStatus === 'ALREADY_OVERDUE' || selectedTicket.riskProbability == null || !Number.isFinite(selectedTicket.riskProbability) || selectedTicket.riskProbability < 0 || selectedTicket.riskProbability > 1 ? null : selectedTicket.riskProbability * 100,
       }]} />
       <p className="ticket-receipt-note">Une échéance calculée dépassée ne prouve pas qu’un dépassement réel a été observé. Les statuts observé et prédit sont présentés séparément.</p>
     </TicketDetailsOverlay>}
 
-    <Reveal className="min-h-[220px]"><section id="sla-model" aria-labelledby="sla-model-title" className="glass-panel scroll-mt-24 p-5">
-      <SectionHeading id="sla-model-title" title="Fiabilité du modèle SLA" className="mb-4" />
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[
-        ['F1-Score', performance?.f1Score],
-        ['Precision', performance?.precision],
-        ['Recall', performance?.recall],
-        ['ROC-AUC', performance?.rocAuc],
-      ].map(([label, value]) => <AnimatedGauge key={String(label)} label={String(label)} value={typeof value === 'number' ? value : null} />)}</div>
-    </section></Reveal>
   </div>;
 }

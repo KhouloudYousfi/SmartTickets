@@ -3,12 +3,10 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-#pragma warning disable CA1814 // Prefer jagged arrays over multidimensional
-
 namespace SmartTickets.Infrastructure.Migrations
 {
     /// <inheritdoc />
-    public partial class InitialCreate : Migration
+    public partial class InitialCleanSchema : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -62,17 +60,20 @@ namespace SmartTickets.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "Categories",
+                name: "Interventions",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "int", nullable: false)
                         .Annotation("SqlServer:Identity", "1, 1"),
-                    Nom = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true)
+                    Nom = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    Description = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    CategorieId = table.Column<int>(type: "int", nullable: false),
+                    PrixForfaitaire = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
+                    DureeEstimeeMinutes = table.Column<int>(type: "int", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_Categories", x => x.Id);
+                    table.PrimaryKey("PK_Interventions", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -130,29 +131,6 @@ namespace SmartTickets.Infrastructure.Migrations
                         principalTable: "AppUsers",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "Interventions",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "int", nullable: false)
-                        .Annotation("SqlServer:Identity", "1, 1"),
-                    Nom = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
-                    Description = table.Column<string>(type: "nvarchar(max)", nullable: true),
-                    CategorieId = table.Column<int>(type: "int", nullable: false),
-                    PrixForfaitaire = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
-                    DureeEstimeeMinutes = table.Column<int>(type: "int", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_Interventions", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_Interventions_Categories_CategorieId",
-                        column: x => x.CategorieId,
-                        principalTable: "Categories",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateTable(
@@ -218,12 +196,6 @@ namespace SmartTickets.Infrastructure.Migrations
                         principalColumn: "Id",
                         onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
-                        name: "FK_Tickets_Categories_CategorieId",
-                        column: x => x.CategorieId,
-                        principalTable: "Categories",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
                         name: "FK_Tickets_Companies_ClientId",
                         column: x => x.ClientId,
                         principalTable: "Companies",
@@ -241,29 +213,6 @@ namespace SmartTickets.Infrastructure.Migrations
                         principalTable: "Interventions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.SetNull);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "PredictionFeedbacks",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "int", nullable: false)
-                        .Annotation("SqlServer:Identity", "1, 1"),
-                    TicketId = table.Column<int>(type: "int", nullable: false),
-                    ModelName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    IsApproved = table.Column<bool>(type: "bit", nullable: false),
-                    CorrectedValue = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: true),
-                    Timestamp = table.Column<DateTime>(type: "datetime2", nullable: false, defaultValueSql: "GETUTCDATE()")
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_PredictionFeedbacks", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_PredictionFeedbacks_Tickets_TicketId",
-                        column: x => x.TicketId,
-                        principalTable: "Tickets",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -291,16 +240,6 @@ namespace SmartTickets.Infrastructure.Migrations
                         principalTable: "Tickets",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.InsertData(
-                table: "Categories",
-                columns: new[] { "Id", "Description", "Nom" },
-                values: new object[,]
-                {
-                    { 1, "Support technique et assistance utilisateur", "HelpDesk / Support" },
-                    { 2, "Developpement et maintenance applicative", "Developpement" },
-                    { 3, "Infrastructure reseau et systemes (ITANIS: Windows)", "Infrastructure" }
                 });
 
             migrationBuilder.CreateIndex(
@@ -338,16 +277,6 @@ namespace SmartTickets.Infrastructure.Migrations
                 column: "Email");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Interventions_CategorieId",
-                table: "Interventions",
-                column: "CategorieId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_PredictionFeedbacks_TicketId",
-                table: "PredictionFeedbacks",
-                column: "TicketId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_RefreshTokens_TokenHash",
                 table: "RefreshTokens",
                 column: "TokenHash",
@@ -374,11 +303,6 @@ namespace SmartTickets.Infrastructure.Migrations
                 column: "AgentPrincipalId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Tickets_CategorieId",
-                table: "Tickets",
-                column: "CategorieId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_Tickets_ClientId",
                 table: "Tickets",
                 column: "ClientId");
@@ -403,9 +327,6 @@ namespace SmartTickets.Infrastructure.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "PredictionFeedbacks");
-
-            migrationBuilder.DropTable(
                 name: "RefreshTokens");
 
             migrationBuilder.DropTable(
@@ -425,9 +346,6 @@ namespace SmartTickets.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "Companies");
-
-            migrationBuilder.DropTable(
-                name: "Categories");
 
             migrationBuilder.DropTable(
                 name: "Agents");

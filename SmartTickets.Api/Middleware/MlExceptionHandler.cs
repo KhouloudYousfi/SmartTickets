@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using SmartTickets.ML.Exceptions;
 
 namespace SmartTickets.Api.Middleware;
@@ -10,6 +11,9 @@ namespace SmartTickets.Api.Middleware;
 /// </summary>
 public class MlExceptionHandler : IExceptionHandler
 {
+    private const int ClientClosedRequestStatusCode = 499;
+    private const string SqlCancellationMessage = "Operation cancelled by user";
+
     private readonly ILogger<MlExceptionHandler> _logger;
 
     public MlExceptionHandler(ILogger<MlExceptionHandler> logger)
@@ -22,6 +26,17 @@ public class MlExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
+        if (httpContext.RequestAborted.IsCancellationRequested
+            && IsRequestCancellation(exception))
+        {
+            httpContext.Response.StatusCode = ClientClosedRequestStatusCode;
+            _logger.LogInformation(
+                "Request was canceled while processing. TraceId={TraceId} ExceptionType={ExceptionType}",
+                httpContext.TraceIdentifier,
+                exception.GetType().Name);
+            return true;
+        }
+
         switch (exception)
         {
             case MlModelNotFoundException notFoundEx:
@@ -106,4 +121,9 @@ public class MlExceptionHandler : IExceptionHandler
                 return false;
         }
     }
+
+    private static bool IsRequestCancellation(Exception exception) =>
+        exception is OperationCanceledException
+        || exception is SqlException sqlException
+            && sqlException.Message.Contains(SqlCancellationMessage, StringComparison.OrdinalIgnoreCase);
 }

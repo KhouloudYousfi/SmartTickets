@@ -41,7 +41,13 @@ const dashboard: DashboardPredictifDTO = {
     { label: 'Élevé', count: 1, percentage: 11.1 },
     { label: 'Critique', count: 1, percentage: 11.1 },
   ],
-  satisfactionDistribution: [{ label: 'Neutre', count: 8, percentage: 100 }],
+  satisfactionDistribution: [
+    { label: 'Très satisfait', count: 0, percentage: 0 },
+    { label: 'Satisfait', count: 0, percentage: 0 },
+    { label: 'Neutre', count: 8, percentage: 100 },
+    { label: 'Insatisfait', count: 0, percentage: 0 },
+    { label: 'Très insatisfait', count: 0, percentage: 0 },
+  ],
   agentRiskAggregations: [{ agentName: 'Agent A', analyzedCount: 8, riskCount: 3, alreadyOverdueCount: 0, riskRate: 37.5, slaExposureRate: 37.5, criticalCount: 1, isSmallSample: true }],
   agentSatisfactionAggregations: [{ agentName: 'Agent A', analyzedCount: 8, unfavorableCount: 4, unfavorableRate: 50, averagePredictedSatisfaction: 2.8, isSmallSample: true }],
   categoryRiskAggregations: [],
@@ -195,11 +201,13 @@ describe('DashboardPredictif', () => {
     expect(sectionTitle.previousElementSibling).toBeNull();
     expect(document.getElementById('predictive-cross-risk-group')?.contains(document.getElementById('predictive-satisfaction-sla'))).toBe(true);
     expect(document.getElementById('predictive-cross-risk-group')?.contains(document.getElementById('predictive-risk-combinations'))).toBe(true);
-    const predictiveAnchors = ['predictive-kpis', 'predictive-analysis', 'predictive-tickets', 'predictive-models']
+    const predictiveAnchors = ['predictive-kpis', 'predictive-analysis', 'predictive-tickets']
       .map((id) => document.getElementById(id));
     for (let index = 1; index < predictiveAnchors.length; index += 1) {
       expect(predictiveAnchors[index - 1]!.compareDocumentPosition(predictiveAnchors[index]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+    expect(document.getElementById('predictive-models')).toBeNull();
+    expect(screen.queryByText('Fiabilité des modèles')).not.toBeInTheDocument();
     for (const title of ['Signal SLA par agent (%)', "Taux d'insatisfaction prédit par agent"]) {
       const heading = screen.getByRole('heading', { name: title });
       expect(heading.closest('.glass-panel')?.querySelector('.dashboard-chart-plot')).toBeInTheDocument();
@@ -217,7 +225,7 @@ describe('DashboardPredictif', () => {
     expect(screen.getByText('Risque élevé/critique')).toBeInTheDocument();
     expect(screen.getByTestId('predictive-population-contract')).toHaveAttribute(
       'data-satisfaction-chart-colors',
-      '#bd3e15',
+      '#f05a28,#f05a28,#bd3e15,#9a3412,#7c2d12',
     );
     expect(screen.getByText('Dataset tronqué : 1 / 2 points affichés.')).toBeInTheDocument();
     expect(screen.getByText('Top 10 SLA — risques futurs et échéances dépassées')).toBeInTheDocument();
@@ -240,7 +248,8 @@ describe('DashboardPredictif', () => {
     }
     expect(screen.getByText('Combinaisons de risques')).toBeInTheDocument();
     expect(screen.getByText('33,3% des 9 prédictions futures réussies')).toBeInTheDocument();
-    expect(screen.getByText('Ces indicateurs décrivent les modèles chargés; cette page ne lance aucun entraînement.')).toBeInTheDocument();
+    expect(screen.queryByText('Fiabilité des modèles')).not.toBeInTheDocument();
+    expect(document.getElementById('predictive-models')).toBeNull();
     expect(predictionsApi.trainAll).not.toHaveBeenCalled();
     expect(predictionsApi.trainSpecific).not.toHaveBeenCalled();
     expect(predictionsApi.getDashboard).toHaveBeenCalledTimes(1);
@@ -253,8 +262,12 @@ describe('DashboardPredictif', () => {
     const slaTicketButton = await screen.findByRole('button', { name: 'Ouvrir les détails du ticket : SLA urgent' });
     const slaTicketRow = slaTicketButton.closest('tr');
     if (!slaTicketRow) throw new Error('SLA ticket row is missing from the dashboard table.');
+    expect(slaTicketRow).toHaveTextContent('Critical');
     fireEvent.click(slaTicketRow.children[2]!);
-    expect(screen.getByRole('dialog', { name: 'Détails du ticket à risque SLA' })).toHaveTextContent('Réseau');
+    const slaDialog = screen.getByRole('dialog', { name: 'Détails du ticket à risque SLA' });
+    expect(slaDialog).toHaveTextContent('Réseau');
+    expect(slaDialog.querySelector('.priority-stamp')).toHaveTextContent('RISQUE · Critical');
+    expect(slaDialog.querySelector('.priority-stamp')).toHaveStyle({ color: '#7c2d12' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Fermer les détails' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Détails du ticket à risque SLA' })).not.toBeInTheDocument());
@@ -265,6 +278,41 @@ describe('DashboardPredictif', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: "Détails du ticket à risque d'insatisfaction" })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Ouvrir les détails du ticket : Top priorité' }));
     expect(screen.getByRole('dialog', { name: 'Détails du ticket priorisé' })).toHaveTextContent('87.0%');
+  });
+
+  it.each([
+    [0, 'Low', '#f05a28'],
+    [1, 'Medium', '#d9481b'],
+    [2, 'High', '#9a3412'],
+    [3, 'Critical', '#7c2d12'],
+  ] as const)('maps SLA risk enum %i to the %s label and color', async (level, label, color) => {
+    vi.mocked(predictionsApi.getDashboard).mockResolvedValue({
+      ...dashboard,
+      topSlaTickets: [{ ...dashboard.topSlaTickets[0]!, niveauRisque: level }],
+    });
+    renderDashboard();
+
+    const button = await screen.findByRole('button', { name: 'Ouvrir les détails du ticket : SLA urgent' });
+    expect(button.closest('tr')).toHaveTextContent(label);
+    fireEvent.click(button);
+    const badge = screen.getByRole('dialog', { name: 'Détails du ticket à risque SLA' }).querySelector('.priority-stamp');
+    expect(badge).toHaveTextContent(`RISQUE · ${label}`);
+    expect(badge).toHaveStyle({ color });
+  });
+
+  it('affiche le libellé du niveau plutôt que sa valeur enum numérique', async () => {
+    vi.mocked(predictionsApi.getDashboard).mockResolvedValue({
+      ...dashboard,
+      topSatisfactionTickets: [{
+        ...dashboard.topSatisfactionTickets[0]!,
+        satisfactionPredite: 2.9,
+        niveauSatisfaction: 1,
+      }],
+    });
+    renderDashboard();
+
+    const ticketScore = await screen.findByText('2.9/5');
+    expect(ticketScore.closest('tr')?.lastElementChild).toHaveTextContent('Insatisfait');
   });
 
   it('affiche les KPI du contrat sans convertir une échéance passée en risque futur', async () => {
@@ -280,7 +328,13 @@ describe('DashboardPredictif', () => {
         satisfactionPredictionsFailed: 50,
         satisfactionCoverage: 80,
       },
-      satisfactionDistribution: [{ label: 'Neutre', count: 200, percentage: 100 }],
+      satisfactionDistribution: [
+        { label: 'Très satisfait', count: 0, percentage: 0 },
+        { label: 'Satisfait', count: 0, percentage: 0 },
+        { label: 'Neutre', count: 200, percentage: 100 },
+        { label: 'Insatisfait', count: 0, percentage: 0 },
+        { label: 'Très insatisfait', count: 0, percentage: 0 },
+      ],
       kpis: {
         ...dashboard.kpis,
         ticketsAnalyzed: 250,
@@ -363,9 +417,11 @@ describe('DashboardPredictif', () => {
         { label: 'Critique', count: 8, percentage: 8 / 35 * 100 },
       ],
       satisfactionDistribution: [
-        { label: 'Insatisfait', count: 1, percentage: 1 / 430 * 100 },
-        { label: 'Neutre', count: 100, percentage: 100 / 430 * 100 },
+        { label: 'Très satisfait', count: 0, percentage: 0 },
         { label: 'Satisfait', count: 329, percentage: 329 / 430 * 100 },
+        { label: 'Neutre', count: 100, percentage: 100 / 430 * 100 },
+        { label: 'Insatisfait', count: 1, percentage: 1 / 430 * 100 },
+        { label: 'Très insatisfait', count: 0, percentage: 0 },
       ],
     });
     renderDashboard();
@@ -382,9 +438,9 @@ describe('DashboardPredictif', () => {
     expect(contract).toHaveAttribute('data-sla-chart-value-count', '4');
     expect(contract).toHaveAttribute('data-sla-chart-values', '5,10,12,8');
     expect(contract).toHaveAttribute('data-satisfaction-chart-total', '430');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-label-count', '3');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-value-count', '3');
-    expect(contract).toHaveAttribute('data-satisfaction-chart-values', '1,100,329');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-label-count', '5');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-value-count', '5');
+    expect(contract).toHaveAttribute('data-satisfaction-chart-values', '0,329,100,1,0');
     const slaChart = await screen.findByTestId('dashboard-sla-chart-data');
     const satisfactionChart = await screen.findByTestId('dashboard-satisfaction-chart-data');
     expect(slaChart).toHaveAttribute('data-source-count', '35');
@@ -394,8 +450,8 @@ describe('DashboardPredictif', () => {
     expect((slaChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(35);
     expect(satisfactionChart).toHaveAttribute('data-source-count', '430');
     expect(satisfactionChart).toHaveAttribute('data-total', '430');
-    expect(satisfactionChart).toHaveAttribute('data-label-count', '3');
-    expect(satisfactionChart).toHaveAttribute('data-value-count', '3');
+    expect(satisfactionChart).toHaveAttribute('data-label-count', '5');
+    expect(satisfactionChart).toHaveAttribute('data-value-count', '5');
     expect((satisfactionChart.getAttribute('data-values') ?? '').split(',').reduce((total, value) => total + Number(value), 0)).toBe(430);
     expect(contract).toBeEmptyDOMElement();
     expect(await screen.findByRole('status')).toHaveTextContent('Hors domaine du modèle.');
@@ -441,7 +497,7 @@ describe('DashboardPredictif', () => {
     expect(screen.getByText('Aucun ticket éligible au classement TOPSIS.')).toBeInTheDocument();
   });
 
-  it('explains an unknown model state without triggering training', async () => {
+  it('ignores model status details without triggering training', async () => {
     vi.mocked(predictionsApi.getDashboard).mockResolvedValue({
       ...dashboard,
       modelMetrics: {
@@ -460,8 +516,9 @@ describe('DashboardPredictif', () => {
 
     renderDashboard();
 
-    expect(await screen.findByText('Modèle non chargé · Qualité non renseignée')).toBeInTheDocument();
-    expect(screen.getByText('Version à jour')).toBeInTheDocument();
+    expect(await screen.findByText('Tickets ouverts évalués')).toBeInTheDocument();
+    expect(screen.queryByText('Modèle non chargé · Qualité non renseignée')).not.toBeInTheDocument();
+    expect(screen.queryByText('Version à jour')).not.toBeInTheDocument();
     expect(predictionsApi.trainAll).not.toHaveBeenCalled();
     expect(predictionsApi.trainSpecific).not.toHaveBeenCalled();
   });

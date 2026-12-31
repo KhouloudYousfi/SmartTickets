@@ -1004,6 +1004,7 @@ public sealed class TopsisRankingService : ITopsisRankingService
                 },
                 Secteur = ticket.Client?.Secteur ?? "Non spécifié",
                 Priorite = ticket.Priorite.ToString(),
+                DateCreation = ticket.DateCreation,
                 Timestamp = asOf
             });
         }

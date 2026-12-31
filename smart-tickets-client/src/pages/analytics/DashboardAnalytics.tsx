@@ -183,6 +183,17 @@ function defaultTrendPeriod(now = new Date()): Pick<AnalyticsDashboardRequest, '
     granularity: 'month',
   };
 }
+
+function initialDashboardFilters(): AnalyticsDashboardRequest {
+  return {
+    ...defaultTrendPeriod(),
+    timezone: 'Africa/Tunis',
+    topN: 5,
+    includeOthers: true,
+    distributionDimension: 'status',
+  };
+}
+
 export function AnimatedNumber({ value, suffix = '' }: { value: number | null; suffix?: string }) {
   const [displayValue, setDisplayValue] = useState(0);
   const displayValueRef = useRef(0);
@@ -255,14 +266,9 @@ function ViewportTrigger({ onVisible }: { onVisible: () => void }) {
 }
 
 export default function DashboardAnalytics() {
-  const [filters, setFilters] = useState<AnalyticsDashboardRequest>(() => ({
-    ...defaultTrendPeriod(),
-    timezone: 'Africa/Tunis',
-    topN: 5,
-    includeOthers: true,
-    distributionDimension: 'status',
-  }));
+  const [filters, setFilters] = useState<AnalyticsDashboardRequest>(initialDashboardFilters);
   const [requestFilters, setRequestFilters] = useState(filters);
+  const [agentOptions, setAgentOptions] = useState<Array<{ agentId: number | null; label: string }>>([]);
   const [rangeVisible, setRangeVisible] = useState(false);
   const loadAnalytics = useCallback(
     (signal: AbortSignal) => getAnalyticsDashboard(requestFilters, signal),
@@ -295,6 +301,8 @@ export default function DashboardAnalytics() {
     key: K,
     value: AnalyticsDashboardRequest[K],
   ) => setFilters((current) => ({ ...current, [key]: value }));
+  const updateTopN = (value: string) =>
+    updateFilter('topN', Math.min(100, Math.max(1, Number(value) || 1)));
 
   const updatePeriod = (key: 'from' | 'to', value: string | undefined) =>
     setFilters((current) => ({
@@ -302,6 +310,16 @@ export default function DashboardAnalytics() {
       [key]: value,
       granularity: 'month',
     }));
+  const resetFilters = () => {
+    const defaults = initialDashboardFilters();
+    setFilters((current) => {
+      const currentKeys = Object.keys(current);
+      const defaultKeys = Object.keys(defaults) as Array<keyof AnalyticsDashboardRequest>;
+      const unchanged = currentKeys.length === defaultKeys.length
+        && defaultKeys.every((key) => current[key] === defaults[key]);
+      return unchanged ? current : defaults;
+    });
+  };
 
   const selectedDistribution = dashboard?.distributions?.[filters.distributionDimension ?? 'status'] ?? dashboard?.distribution;
   const distributionChartData = useMemo(() => ({
@@ -388,6 +406,13 @@ export default function DashboardAnalytics() {
       (right.closedTickets ?? 0) - (left.closedTickets ?? 0) ||
       left.label.localeCompare(right.label));
   }, [dashboard, workloadReport]);
+  useEffect(() => {
+    const appliedAgentId = dashboard?.metadata.filters.agentId;
+    if (appliedAgentId !== undefined && appliedAgentId !== null && appliedAgentId !== '') return;
+
+    setAgentOptions(workloadAgents.map(({ agentId, label }) => ({ agentId, label })));
+  }, [dashboard, workloadAgents]);
+  const selectableAgents = agentOptions.length > 0 ? agentOptions : workloadAgents;
 
   const workloadData = useMemo(() => ({
     labels: workloadAgents.slice(0, filters.topN ?? 5).map((item) => item.label),
@@ -548,13 +573,11 @@ export default function DashboardAnalytics() {
         </div>
       </header>
 
-      {loading && <p role="status" aria-live="polite" className="text-xs text-gray-400">Actualisation en cours. Les valeurs affichées proviennent de la dernière réponse chargée.</p>}
-
       <section id="analytics-period" aria-labelledby="analytics-period-title" className={`${cardClass} flex flex-wrap items-end gap-3 scroll-mt-24`}>
         <SectionHeading id="analytics-period-title" title="Périmètre temporel" className="basis-full" />
-        <div><span className="mb-2 block text-xs text-gray-500">Période des analyses historiques</span><input aria-label="Date de début" type="date" value={filters.from?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('from', event.target.value || undefined)} className={inputClass} /></div>
-        <div><span className="mb-2 block text-xs text-gray-500">Jusqu’au</span><input aria-label="Date de fin" type="date" value={filters.to?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('to', event.target.value || undefined)} className={inputClass} /></div>
-        <p className="basis-full text-xs text-gray-500">La période filtre les événements des tendances par leur date d’événement et les cohortes historiques (SLA, satisfaction, contributions) par date de création. Les tickets actifs et la répartition actuelle restent des instantanés à la référence. Le curseur réduit ou déplace la plage visible des graphiques.</p>
+        <div><span className="mb-2 block text-xs text-gray-500">Période des analyses historiques</span><input aria-label="Date de début" type="date" max={filters.to?.slice(0, 10)} value={filters.from?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('from', event.target.value || undefined)} className={inputClass} /></div>
+        <div><span className="mb-2 block text-xs text-gray-500">Jusqu’au</span><input aria-label="Date de fin" type="date" min={filters.from?.slice(0, 10)} value={filters.to?.slice(0, 10) ?? ''} onChange={(event) => updatePeriod('to', event.target.value || undefined)} className={inputClass} /></div>
+        <button type="button" aria-label="Réinitialiser les filtres du dashboard" onClick={resetFilters} className="h-10 rounded-lg border border-white/10 px-4 text-sm text-gray-300 transition hover:bg-white/10">Réinitialiser les filtres</button>
       </section>
 
       {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">{error} Les dernières données valides restent affichées et peuvent ne pas correspondre aux filtres actuellement sélectionnés.</div>}
@@ -576,7 +599,7 @@ export default function DashboardAnalytics() {
         <SectionHeading id="analytics-activity-title" title="Activité et charge opérationnelle" />
         <ScrollReveal className="h-full xl:col-span-2"><div id="analytics-trends" className={`${cardClass} dashboard-chart-card scroll-mt-24`}><div><h2 className="font-semibold text-white">Flux des tickets : créations et clôtures</h2><p className="text-xs text-gray-500">Solde net = tickets créés − tickets clôturés sur la période. Il indique la variation du stock, pas le nombre total de tickets actifs.</p></div><div className="dashboard-chart-plot mt-3"><ViewportChart><TimelineChart data={flowData} options={lineChartOptions} label="Flux des tickets" periodUnit="month" /></ViewportChart></div></div></ScrollReveal>
 
-        <ScrollReveal className="h-full xl:col-span-2"><div id="analytics-workload" className={`${cardClass} dashboard-chart-card scroll-mt-24`}><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-semibold text-white">Charge des tickets par agent</h2><p className="text-xs text-gray-500">{workloadReport ? 'Actifs : instantané à la référence. Clôturés : tickets créés pendant la période et fermés avant la référence.' : 'Instantané des tickets actifs à la référence, réparti par agent.'}</p></div><label className="text-xs text-gray-400">Top N <input aria-label="Top N agents" type="number" min="1" max="100" value={filters.topN ?? 5} onChange={(event) => updateFilter('topN', Math.max(1, Number(event.target.value) || 1))} className={`${inputClass} ml-2 w-20`} /></label></div><div data-testid="workload-agent-chart" data-labels={workloadData.labels.join('|')} data-active-values={workloadData.datasets[0].data.join(',')} data-closed-values={workloadData.datasets[1].data.join(',')} className="dashboard-chart-plot mt-3 overflow-x-auto"><div style={{ minWidth: `${Math.max(300, workloadData.labels.length * 52)}px`, height: '100%' }}><ViewportChart><Bar data={workloadData} options={agentChartOptions} updateMode="none" /></ViewportChart></div></div><div className="mt-4 flex flex-wrap items-center gap-3"><label className="text-xs text-gray-400">Agent <select aria-label="Agent" value={filters.agentId ?? ''} onChange={(event) => updateFilter('agentId', event.target.value ? Number(event.target.value) : undefined)} className={`${inputClass} ml-2 w-auto`}><option value="">Tous</option>{workloadAgents.map((item) => item.agentId === null ? null : <option key={item.agentId} value={item.agentId}>{item.label}</option>)}</select></label><span className="text-xs text-gray-400">Non assignés : {dashboard.workload.unassignedCount} · Top N : {formatPercent(dashboard.workload.topNShare)}{reportLoading ? ' · Enrichissement des clôtures en cours…' : ''}</span></div></div></ScrollReveal>
+        <ScrollReveal className="h-full xl:col-span-2"><div id="analytics-workload" className={`${cardClass} dashboard-chart-card scroll-mt-24`}><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-semibold text-white">Charge des tickets par agent</h2><p className="text-xs text-gray-500">{workloadReport ? 'Actifs : instantané à la référence. Clôturés : tickets créés pendant la période et fermés avant la référence.' : 'Instantané des tickets actifs à la référence, réparti par agent.'}</p></div><label className="text-xs text-gray-400">Top N <input aria-label="Top N agents" type="number" min="1" max="100" value={filters.topN ?? 5} onChange={(event) => updateTopN(event.target.value)} className={`${inputClass} ml-2 w-20`} /></label></div><div data-testid="workload-agent-chart" data-labels={workloadData.labels.join('|')} data-active-values={workloadData.datasets[0].data.join(',')} data-closed-values={workloadData.datasets[1].data.join(',')} className="dashboard-chart-plot mt-3 overflow-x-auto"><div style={{ minWidth: `${Math.max(300, workloadData.labels.length * 52)}px`, height: '100%' }}><ViewportChart><Bar data={workloadData} options={agentChartOptions} updateMode="none" /></ViewportChart></div></div><div className="mt-4 flex flex-wrap items-center gap-3"><label className="text-xs text-gray-400">Agent <select aria-label="Agent" value={filters.agentId ?? ''} onChange={(event) => updateFilter('agentId', event.target.value ? Number(event.target.value) : undefined)} className={`${inputClass} ml-2 w-auto`}><option value="">Tous</option>{selectableAgents.map((item) => item.agentId === null ? null : <option key={item.agentId} value={item.agentId}>{item.label}</option>)}</select></label><span className="text-xs text-gray-400">Non assignés : {dashboard.workload.unassignedCount} · Top N : {formatPercent(dashboard.workload.topNShare)}{reportLoading ? ' · Enrichissement des clôtures en cours…' : ''}</span></div></div></ScrollReveal>
 
         </section>
         <section id="analytics-portfolio-profile" aria-labelledby="analytics-portfolio-profile-title" className="scroll-mt-24 grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -621,7 +644,7 @@ export default function DashboardAnalytics() {
           <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <div id="analytics-real-sla" className={`${cardClass} dashboard-chart-card scroll-mt-24`}>
               <h2 className="text-base font-semibold text-white">SLA réel</h2>
-              <p className="text-sm text-gray-300">Résultats SLA historiques des tickets éligibles de la cohorte créée dans le périmètre sélectionné : quelle proportion respecte le SLA ?</p>
+              <p className="text-xs text-gray-500">Quelle proportion des tickets éligibles respecte le SLA dans la cohorte historique sélectionnée ?</p>
               <div className="mt-3 flex flex-1 flex-col items-center justify-center gap-3">
                 <div className="h-[220px] w-full max-w-[420px]">
                   <ViewportDonut><Doughnut data={realSlaData} options={reportDonutOptions} updateMode="none" /></ViewportDonut>
@@ -635,7 +658,7 @@ export default function DashboardAnalytics() {
             </div>
             <div id="analytics-real-satisfaction" className={`${cardClass} dashboard-chart-card scroll-mt-24`}>
               <h2 className="text-base font-semibold text-white">Satisfaction historique enregistrée</h2>
-              <p className="text-sm text-gray-300">Notes `Ticket.Note` valides (1–5) de tickets clôturés; cohorte filtrée sur la date de création. Données du projet potentiellement synthétiques.</p>
+              <p className="text-xs text-gray-500">Comment les notes historiques enregistrées se répartissent-elles entre les niveaux 1 à 5 ?</p>
               <div className="mt-3 flex flex-1 flex-col items-center justify-center gap-3">
                 {report.satisfaction.real.noteCount > 0 && report.satisfaction.real.distribution.length > 0
                   ? <div className="h-[220px] w-full max-w-[420px]"><ViewportDonut><Doughnut data={realSatisfactionData} options={reportDonutOptions} updateMode="none" /></ViewportDonut></div>
@@ -657,7 +680,7 @@ export default function DashboardAnalytics() {
         <SectionHeading id="analytics-active-portfolio-title" title="Surveillance du portefeuille actif" className="col-span-full" />
         <ScrollReveal className="h-full"><div id="analytics-active-tickets" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><ViewportTrigger onVisible={() => setRangeVisible(true)} /><h2 className="font-semibold text-white">Ancienneté des tickets actifs</h2><p className="mb-3 text-xs text-gray-500">Depuis combien de temps les tickets actuellement actifs sont-ils ouverts ?</p><div className="relative mt-10 h-16 rounded-full bg-white/10"><div className="absolute inset-y-0 left-0 rounded-full bg-primary/50 transition-[width] duration-900 ease-out motion-reduce:transition-none" style={{ width: `${rangeVisible ? Math.min((dashboard.aging.p95Days ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} />{agingMarkers.map(([label, value]) => <div key={label} className="absolute top-0 h-full border-l-2 border-primary/70 transition-[left] duration-700 motion-reduce:transition-none" style={{ left: `${rangeVisible ? Math.min(Number(value ?? 0) / Math.max(dashboard.aging.maxDays ?? 1, 1) * 100, 100) : 0}%` }} title={`${label} : ${formatValue(value, ' jours')}`}><span className="absolute -top-7 -translate-x-1/2 whitespace-nowrap text-[10px] text-gray-300">{label}</span><span className="absolute top-full mt-2 -translate-x-1/2 text-xs text-white">{formatValue(value)}</span></div>)}</div><p className="mt-10 text-xs text-gray-500">{dashboard.aging.count} tickets actifs : minimum {formatValue(dashboard.aging.minDays, ' jours')}, médiane {formatValue(dashboard.aging.medianDays, ' jours')}, P75 {formatValue(dashboard.aging.p75Days, ' jours')}, P95 {formatValue(dashboard.aging.p95Days, ' jours')}, maximum {formatValue(dashboard.aging.maxDays, ' jours')}.</p></div></ScrollReveal>
 
-        <ScrollReveal className="h-full"><div id="analytics-clients" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-semibold text-white">Principaux clients par nombre de tickets actifs</h2><p className="text-xs text-gray-500">Quels clients concentrent le plus de tickets actifs ?</p></div><label className="text-xs text-gray-400">Top N <input aria-label="Top N clients" type="number" min="1" max="100" value={filters.topN ?? 5} onChange={(event) => updateFilter('topN', Math.max(1, Number(event.target.value) || 1))} className={`${inputClass} ml-2 w-20`} /></label></div><div className="dashboard-chart-plot mt-3"><ViewportChart><Bar data={clientsData} options={horizontalChartOptions} updateMode="none" /></ViewportChart></div></div></ScrollReveal>
+        <ScrollReveal className="h-full"><div id="analytics-clients" className={`${cardClass} dashboard-chart-card h-full scroll-mt-24`}><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-semibold text-white">Principaux clients par nombre de tickets actifs</h2><p className="text-xs text-gray-500">Quels clients concentrent le plus de tickets actifs ?</p></div><label className="text-xs text-gray-400">Top N <input aria-label="Top N clients" type="number" min="1" max="100" value={filters.topN ?? 5} onChange={(event) => updateTopN(event.target.value)} className={`${inputClass} ml-2 w-20`} /></label></div><div className="dashboard-chart-plot mt-3"><ViewportChart><Bar data={clientsData} options={horizontalChartOptions} updateMode="none" /></ViewportChart></div></div></ScrollReveal>
         </section>
 
       </section>

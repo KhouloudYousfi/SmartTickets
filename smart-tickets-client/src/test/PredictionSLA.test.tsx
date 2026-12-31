@@ -138,14 +138,17 @@ function averageRiskProbabilityText() {
 }
 
 describe('PredictionSLA', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(predictionsApi.getSlaDashboard).mockReset();
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it('keeps pagination on its run and starts a fresh run on manual refresh', async () => {
+  it('keeps pagination on its run without showing a manual refresh button', async () => {
     const firstRunPageOne: SlaPredictionDashboardResponse = {
       ...dashboard,
       dashboardRunId: 'run-1',
@@ -159,21 +162,21 @@ describe('PredictionSLA', () => {
         page: 2,
       },
     };
-    const secondRunPageOne = { ...firstRunPageOne, dashboardRunId: 'run-2' };
-    let newRunCount = 0;
+    const secondRunPageTwo = { ...firstRunPageTwo, dashboardRunId: 'run-2' };
     vi.mocked(predictionsApi.getSlaDashboard).mockImplementation(async (query) => {
-      if (query?.dashboardRunId === 'run-1' && query.page === 2) return firstRunPageTwo;
-      if (query?.dashboardRunId === 'run-1') return firstRunPageOne;
-      newRunCount += 1;
-      return newRunCount === 1 ? firstRunPageOne : secondRunPageOne;
+      if (query?.dashboardRunId === 'run-1' && query?.page === 2) return firstRunPageTwo;
+      if (query?.dashboardRunId === undefined && query?.page === 2) return secondRunPageTwo;
+      return firstRunPageOne;
     });
 
     render(<PredictionSLA />);
     await screen.findByText('Probabilité moyenne');
-    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
-      expect.objectContaining({ dashboardRunId: 'run-1', page: 1 }),
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenCalledTimes(1));
+    expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dashboardRunId: undefined, page: 1 }),
       expect.any(AbortSignal),
-    ));
+    );
+    expect(screen.queryByRole('button', { name: 'Actualiser le dashboard SLA' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
     await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
@@ -182,23 +185,38 @@ describe('PredictionSLA', () => {
     ));
     expect(await screen.findByText('Second ticket')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Actualiser le dashboard SLA' }));
-    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
-      expect.objectContaining({ dashboardRunId: undefined, page: 1 }),
-      expect.any(AbortSignal),
-    ));
-    await waitFor(() => expect(screen.getAllByText('Page 1 / 2').length).toBeGreaterThan(0));
+    expect(screen.getAllByText('Page 2 / 2').length).toBeGreaterThan(0);
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenCalledTimes(2));
   }, 15_000);
 
-  it('polls for a fresh SLA run without reusing the previous run id', async () => {
+  it('preserves the current page during polling and avoids a duplicate reload', async () => {
     vi.useFakeTimers();
-    const firstRun = { ...dashboard, dashboardRunId: 'run-1' };
-    const secondRun = { ...dashboard, dashboardRunId: 'run-2' };
-    vi.mocked(predictionsApi.getSlaDashboard)
-      .mockResolvedValueOnce(firstRun)
-      .mockResolvedValueOnce(firstRun)
-      .mockResolvedValueOnce(secondRun)
-      .mockResolvedValue(secondRun);
+    const firstRunPageOne: SlaPredictionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'run-1',
+      riskTickets: { ...dashboard.riskTickets, pageSize: 1, totalCount: 2, totalPages: 2 },
+    };
+    const firstRunPageTwo: SlaPredictionDashboardResponse = {
+      ...firstRunPageOne,
+      riskTickets: {
+        ...firstRunPageOne.riskTickets,
+        items: [{ ...firstRunPageOne.riskTickets.items[0]!, ticketId: 2, ticketTitle: 'Second ticket' }],
+        page: 2,
+      },
+    };
+    const secondRunPageTwo = {
+      ...firstRunPageTwo,
+      dashboardRunId: 'run-2',
+      riskTickets: {
+        ...firstRunPageTwo.riskTickets,
+        items: [{ ...firstRunPageTwo.riskTickets.items[0]!, ticketId: 3, ticketTitle: 'Fresh ticket' }],
+      },
+    };
+    vi.mocked(predictionsApi.getSlaDashboard).mockImplementation(async (query) => {
+      if (query?.dashboardRunId === 'run-1' && query?.page === 2) return firstRunPageTwo;
+      if (query?.dashboardRunId === undefined && query?.page === 2) return secondRunPageTwo;
+      return firstRunPageOne;
+    });
 
     render(<PredictionSLA />);
     await act(async () => {
@@ -206,6 +224,12 @@ describe('PredictionSLA', () => {
       await Promise.resolve();
     });
     expect(screen.getByText('Probabilité moyenne')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Second ticket')).toBeInTheDocument();
 
     await act(async () => {
       vi.advanceTimersByTime(15_000);
@@ -214,9 +238,83 @@ describe('PredictionSLA', () => {
     });
 
     const calls = vi.mocked(predictionsApi.getSlaDashboard).mock.calls;
-    expect(calls.slice(2).some(([query]) =>
-      query?.dashboardRunId === undefined && query?.page === 1)).toBe(true);
+    expect(calls).toHaveLength(3);
+    expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({
+      dashboardRunId: undefined,
+      page: 2,
+    }));
+    expect(screen.getByText('Fresh ticket')).toBeInTheDocument();
+    expect(screen.getAllByText('Page 2 / 2').length).toBeGreaterThan(0);
     expect(screen.getByText('Probabilité moyenne')).toBeInTheDocument();
+  }, 15_000);
+
+  it('moves an out-of-range SLA page to the last available page after refresh', async () => {
+    vi.useFakeTimers();
+    const runOnePageOne: SlaPredictionDashboardResponse = {
+      ...dashboard,
+      dashboardRunId: 'run-1',
+      riskTickets: { ...dashboard.riskTickets, pageSize: 1, totalCount: 2, totalPages: 2 },
+    };
+    const runOnePageTwo: SlaPredictionDashboardResponse = {
+      ...runOnePageOne,
+      riskTickets: {
+        ...runOnePageOne.riskTickets,
+        items: [{ ...runOnePageOne.riskTickets.items[0]!, ticketId: 2, ticketTitle: 'Second ticket' }],
+        page: 2,
+      },
+    };
+    const runTwoOutOfRange: SlaPredictionDashboardResponse = {
+      ...runOnePageTwo,
+      dashboardRunId: 'run-2',
+      riskTickets: {
+        ...runOnePageTwo.riskTickets,
+        items: [],
+        totalCount: 1,
+        totalPages: 1,
+      },
+    };
+    const runTwoPageOne: SlaPredictionDashboardResponse = {
+      ...runOnePageOne,
+      dashboardRunId: 'run-2',
+      riskTickets: {
+        ...runOnePageOne.riskTickets,
+        totalCount: 1,
+        totalPages: 1,
+      },
+    };
+    vi.mocked(predictionsApi.getSlaDashboard).mockImplementation(async (query) => {
+      if (query?.dashboardRunId === 'run-1' && query?.page === 2) return runOnePageTwo;
+      if (query?.dashboardRunId === undefined && query?.page === 2) return runTwoOutOfRange;
+      if (query?.dashboardRunId === 'run-2' && query?.page === 1) return runTwoPageOne;
+      return runOnePageOne;
+    });
+
+    render(<PredictionSLA />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Second ticket')).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(vi.mocked(predictionsApi.getSlaDashboard).mock.calls).toHaveLength(4);
+    const calls = vi.mocked(predictionsApi.getSlaDashboard).mock.calls;
+    expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({
+      dashboardRunId: 'run-2',
+      page: 1,
+    }));
+    expect(screen.getByText('Page 1 / 1')).toBeInTheDocument();
   }, 15_000);
 
   it('anime la probabilité moyenne initiale jusqu’au pourcentage affiché', async () => {
@@ -334,9 +432,10 @@ describe('PredictionSLA', () => {
     expect(trendAnalysisGroup?.contains(document.getElementById('sla-probability-distribution'))).toBe(true);
     expect(predictionsApi.getSlaDashboard).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 20 }), expect.any(AbortSignal));
     await waitFor(() => {
-      for (const title of ['Prédictions futures', 'Échéances SLA dépassées', 'Risque élevé / critique', 'Risque critique', 'Probabilité moyenne', 'SLA compliance historique', 'Tendance du risque', 'Distribution du risque SLA', 'Risque SLA par catégorie', 'Répartition des risques SLA par agent', 'Risque SLA selon la priorité du ticket', 'Historique et prévision statistique du taux de dépassement SLA', 'Probabilité de dépassement SLA par plage', 'Tickets à risque SLA', 'Fiabilité du modèle SLA']) {
+      for (const title of ['Prédictions futures', 'Échéances SLA dépassées', 'Risque élevé / critique', 'Risque critique', 'Probabilité moyenne', 'SLA compliance historique', 'Tendance du risque', 'Distribution du risque SLA', 'Risque SLA par catégorie', 'Répartition des risques SLA par agent', 'Risque SLA selon la priorité du ticket', 'Historique et prévision statistique du taux de dépassement SLA', 'Probabilité de dépassement SLA par plage', 'Tickets à risque SLA']) {
         expect(screen.getByText(title)).toBeInTheDocument();
       }
+      expect(screen.queryByText('Fiabilité du modèle SLA')).not.toBeInTheDocument();
     });
     const probabilityChart = await screen.findByTestId('sla-probability-chart-data');
     expect(probabilityChart).toHaveAttribute('data-labels', '0-10%|10-20%');
@@ -369,11 +468,8 @@ describe('PredictionSLA', () => {
     expect(agentRiskCard?.querySelector('table')).toBeNull();
     expect(screen.getAllByText('Critique').length).toBeGreaterThan(0);
     for (const label of ['F1-Score gauge', 'Precision gauge', 'Recall gauge', 'ROC-AUC gauge']) {
-      expect(screen.getByLabelText(label)).toBeInTheDocument();
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     }
-    const f1Gauge = screen.getByLabelText('F1-Score gauge');
-    expect(f1Gauge).toHaveTextContent('81.0%');
-    expect(f1Gauge.querySelectorAll('svg line')).toHaveLength(22);
     expect(screen.getByTestId('sla-population-contract')).toBeEmptyDOMElement();
     await waitFor(() => expect(screen.getAllByTestId('chart').length).toBeGreaterThan(0));
     expect(screen.getAllByTestId('chart').every((chart) => chart.getAttribute('data-update-mode') === 'none')).toBe(true);
@@ -542,7 +638,10 @@ describe('PredictionSLA', () => {
   });
 
   it('transmet la priorité, le tri, la direction et la taille de page', async () => {
-    vi.mocked(predictionsApi.getSlaDashboard).mockResolvedValue(dashboard);
+    vi.mocked(predictionsApi.getSlaDashboard).mockResolvedValue({
+      ...dashboard,
+      dashboardRunId: 'sla-run',
+    });
     render(<PredictionSLA />);
     await screen.findByText('Prédictions futures');
     const priority = screen.getByLabelText('Priorité');
@@ -552,9 +651,30 @@ describe('PredictionSLA', () => {
     fireEvent.change(screen.getByLabelText('Ordre'), { target: { value: 'asc' } });
     fireEvent.change(screen.getByLabelText('Taille de page'), { target: { value: '50' } });
     await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
-      expect.objectContaining({ priority: 'Critical', sortBy: 'createdAt', sortDirection: 'asc', pageSize: 50, page: 1 }),
+      expect.objectContaining({ priority: 'Critical', sortBy: 'createdAt', sortDirection: 'asc', pageSize: 50, page: 1, dashboardRunId: 'sla-run' }),
       expect.any(AbortSignal),
     ));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres SLA' }));
+    await waitFor(() => expect(predictionsApi.getSlaDashboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        overduePage: 1,
+        pageSize: 20,
+        sortBy: 'probability',
+        sortDirection: 'desc',
+      }),
+      expect.any(AbortSignal),
+    ));
+    const resetCalls = vi.mocked(predictionsApi.getSlaDashboard).mock.calls;
+    const resetQuery = resetCalls[resetCalls.length - 1]?.[0];
+    expect(resetQuery).not.toHaveProperty('priority');
+    expect(resetQuery).not.toHaveProperty('category');
+    expect(resetQuery).not.toHaveProperty('agent');
+    expect(resetQuery).not.toHaveProperty('riskLevel');
+    expect(resetQuery).not.toHaveProperty('search');
+    expect(screen.getByLabelText('Priorité')).toHaveValue('');
+    expect(screen.getByLabelText('Taille de page')).toHaveValue('20');
   });
 
   it('affiche le texte de sélection de la heatmap SLA', async () => {
@@ -582,11 +702,12 @@ describe('PredictionSLA', () => {
     expect(range).toHaveAttribute('data-end-index', '2');
   });
 
-  it('affiche N/A pour les métriques ML non prouvées', async () => {
+  it('n’affiche pas les métriques du modèle SLA', async () => {
     vi.mocked(predictionsApi.getSlaDashboard).mockResolvedValue({ ...dashboard, modelPerformance: null, kpis: { ...dashboard.kpis, averageRiskProbability: null, historicalSlaCompliancePercentage: null } });
     render(<PredictionSLA />);
 
-    await screen.findByText('Fiabilité du modèle SLA');
+    await screen.findByText('Tickets à risque SLA');
+    expect(screen.queryByText('Fiabilité du modèle SLA')).not.toBeInTheDocument();
     expect(screen.queryByText('Decision Threshold')).not.toBeInTheDocument();
     expect(screen.queryByText('TP')).not.toBeInTheDocument();
     expect(screen.queryByText('TN')).not.toBeInTheDocument();

@@ -85,9 +85,10 @@ export function useDashboardRefresh<T>(
         setError(errorMessageRef.current(loadError));
       })
       .finally(() => {
-        inFlightRef.current = false;
-        if (controllerRef.current === controller) controllerRef.current = null;
         if (!mountedRef.current) return;
+        if (controllerRef.current !== controller) return;
+        controllerRef.current = null;
+        inFlightRef.current = false;
         if (requestVersion === requestVersionRef.current) setIsRefreshing(false);
         if (pendingRef.current) {
           pendingRef.current = false;
@@ -181,11 +182,10 @@ export function useDashboardRefresh<T>(
 
   useEffect(() => {
     requestVersionRef.current += 1;
-    if (inFlightRef.current) {
-      pendingRef.current = true;
-      pendingReasonRef.current = 'load';
-      return;
-    }
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    inFlightRef.current = false;
+    pendingRef.current = false;
     runRef.current(true, 'load');
   }, [loader]);
 

@@ -9,7 +9,6 @@ import HeaderNotifications from './HeaderNotifications';
 import type { CriticalPriorityNotificationTicket } from '../../types/slaPrediction';
 import { SmartTicketsWordmark } from '../brand/SmartTicketsWordmark';
 import { ThemeToggleButton } from '../common/ThemeToggleButton';
-import { ParticleField } from '../common/ParticleField';
 import { PointerHalo } from '../common/PointerHalo';
 
 type Module = 'predictif' | 'analytics';
@@ -27,7 +26,6 @@ const NAV: Record<Module, { id: string; path: string; label: string; mobileLabel
         { id: 'predictive-kpis', label: 'Synthèse des indicateurs' },
         { id: 'predictive-analysis', label: 'Analyses prédictives' },
         { id: 'predictive-tickets', label: 'Tickets à examiner' },
-        { id: 'predictive-models', label: 'Fiabilité des modèles' },
       ],
     },
     {
@@ -41,7 +39,6 @@ const NAV: Record<Module, { id: string; path: string; label: string; mobileLabel
         { id: 'sla-risk-analysis', label: 'Exposition et facteurs de risque' },
         { id: 'sla-trend-analysis', label: 'Évolution et projections' },
         { id: 'sla-tickets', label: 'Tickets à examiner' },
-        { id: 'sla-model', label: 'Fiabilité du modèle' },
       ],
     },
     {
@@ -83,7 +80,6 @@ const NAV: Record<Module, { id: string; path: string; label: string; mobileLabel
         { id: 'satisfaction-prediction-analysis', label: 'Interactions et comparaison des résultats' },
         { id: 'satisfaction-history', label: 'Tendances historiques' },
         { id: 'satisfaction-ticket-review', label: 'Tickets à examiner' },
-        { id: 'satisfaction-model', label: 'Fiabilité du modèle' },
       ],
     },
     {
@@ -126,6 +122,22 @@ function preloadRoute(path: string) {
       console.error(`Impossible de précharger la route ${path}.`, error);
     });
   }
+}
+
+function preloadSiblingRoutes() {
+  const routeImports = [
+    () => import('../../pages/predictif/DashboardPredictif'),
+    () => import('../../pages/predictif/PredictionSLA'),
+    () => import('../../pages/predictif/Priorisation'),
+    () => import('../../pages/analytics/DashboardAnalytics'),
+    () => import('../../pages/analytics/Satisfaction'),
+    () => import('../../pages/analytics/RapportPdf'),
+  ];
+
+  void Promise.all(routeImports.map((routeImport) => routeImport()))
+    .catch((error: unknown) => {
+      console.error('Impossible de précharger les routes secondaires.', error);
+    });
 }
 
 function PageLoading() {
@@ -184,6 +196,17 @@ export function MainLayout() {
   }, []);
 
   useEffect(() => {
+    const preload = () => preloadSiblingRoutes();
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleCallback = window.requestIdleCallback(preload, { timeout: 2_000 });
+      return () => window.cancelIdleCallback(idleCallback);
+    }
+
+    const timer = window.setTimeout(preload, 1_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     setExpandedPagePath(location.pathname);
     setIsMobileSectionsOpen(false);
     setActiveSectionId(activePage.sections[0]?.id ?? null);
@@ -234,7 +257,6 @@ export function MainLayout() {
       <div className="app-ambient-effects" aria-hidden="true">
         <div className="app-ambient-blob app-ambient-blob--left" />
         <div className="app-ambient-blob app-ambient-blob--right" />
-        <ParticleField />
       </div>
 
       {/* Wrapping layer for the whole UI to ensure it stays above the WebGL background */}
@@ -285,8 +307,8 @@ export function MainLayout() {
             })}
           />
           <div className="flex items-center gap-sm">
-            <div className="theme-icon-surface flex h-8 w-8 items-center justify-center rounded-full border border-primary/40 bg-[#141414]">
-              <span className="material-symbols-outlined text-[18px] text-primary">person</span>
+            <div className="theme-icon-surface flex h-9 w-9 items-center justify-center rounded-full border border-primary/40">
+              <span className="material-symbols-outlined text-[16px] text-primary">person</span>
             </div>
           </div>
           {isMicrosoftLoginEnabled

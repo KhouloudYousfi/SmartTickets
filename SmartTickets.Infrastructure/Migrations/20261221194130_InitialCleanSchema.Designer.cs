@@ -12,8 +12,8 @@ using SmartTickets.Infrastructure.Data;
 namespace SmartTickets.Infrastructure.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261119202638_RemoveObsoletePredictionFeedbacks")]
-    partial class RemoveObsoletePredictionFeedbacks
+    [Migration("20261221194130_InitialCleanSchema")]
+    partial class InitialCleanSchema
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)

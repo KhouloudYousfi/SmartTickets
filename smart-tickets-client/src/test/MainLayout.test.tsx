@@ -27,7 +27,7 @@ vi.mock('../components/layout/GridCanvas', () => ({
 }));
 
 vi.mock('../components/common/ParticleField', () => ({
-  ParticleField: () => null,
+  ParticleField: () => <canvas data-testid="particle-field" />,
 }));
 
 describe('MainLayout navigation', () => {
@@ -46,6 +46,20 @@ describe('MainLayout navigation', () => {
     document.documentElement.style.removeProperty('--theme-origin-x');
     document.documentElement.style.removeProperty('--theme-origin-y');
     document.documentElement.style.removeProperty('--theme-reveal-radius');
+  });
+
+  it('does not render ambient particles on main application pages', () => {
+    render(
+      <MemoryRouter initialEntries={['/predictif/dashboard']}>
+        <Routes>
+          <Route element={<MainLayout />}>
+            <Route path="/predictif/dashboard" element={<p>Dashboard</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId('particle-field')).not.toBeInTheDocument();
   });
 
   it('switches the theme with an accessible icon button and persists the selection', async () => {
@@ -190,6 +204,9 @@ describe('MainLayout navigation', () => {
     expect(refreshButton).toHaveClass('header-tool-button');
     expect(screen.getByRole('button', { name: 'Activer le mode clair' })).toHaveClass('header-tool-button');
     expect(screen.getByRole('button', { name: 'Alertes critiques' })).toHaveClass('header-tool-button');
+    const profileIcon = document.querySelector('.theme-icon-surface');
+    expect(profileIcon).toHaveClass('h-9', 'w-9');
+    expect(profileIcon?.querySelector('.material-symbols-outlined')).toHaveClass('text-[16px]');
     expect(activeLink).not.toHaveClass('bg-white/5', 'backdrop-blur-md');
     expect(screen.getByTestId('sidebar-selection-indicator')).toHaveStyle({ transform: 'translateY(0px)' });
     expect(activeLink.className).not.toContain('border');
@@ -231,7 +248,6 @@ describe('MainLayout navigation', () => {
       'Exposition et facteurs de risque',
       'Évolution et projections',
       'Tickets à examiner',
-      'Fiabilité du modèle',
     ]);
     const firstSection = within(sectionNavigation).getByRole('link', { name: 'Synthèse du risque SLA' });
     expect(firstSection).toHaveAttribute('href', '#sla-kpis');
@@ -309,7 +325,6 @@ describe('MainLayout navigation', () => {
       'Interactions et comparaison des résultats',
       'Tendances historiques',
       'Tickets à examiner',
-      'Fiabilité du modèle',
     ]);
     expect(satisfactionNavigation.getByRole('link', { name: 'Portrait de satisfaction prévisionnelle' })).toHaveAttribute('href', '#satisfaction-predictions');
     expect(satisfactionNavigation.getByRole('link', { name: 'Interactions et comparaison des résultats' })).toHaveAttribute('href', '#satisfaction-prediction-analysis');

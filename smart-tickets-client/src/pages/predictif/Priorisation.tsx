@@ -13,6 +13,7 @@ import TicketDetailsOverlay, { TicketDetailsFacts, TicketDetailsMetrics } from '
 import { SmartTicketsWordmark } from '../../components/brand/SmartTicketsWordmark';
 
 type SortKey = 'score' | 'priority' | 'duration' | 'rank';
+type SortDirection = 'asc' | 'desc';
 
 const priorityOrder: Record<string, number> = { Critical: 4, High: 3, Medium: 2, Low: 1 };
 const EMPTY_RANKINGS: RankingResponse[] = [];
@@ -117,6 +118,7 @@ export default function Priorisation() {
   const [priority, setPriority] = useState('');
   const [client, setClient] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('score');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<TicketSelection | null>(null);
@@ -148,15 +150,23 @@ export default function Priorisation() {
           .some((value) => String(value ?? '').toLowerCase().includes(needle));
       })
       .sort((a, b) => {
-        if (sortKey === 'priority') return (priorityOrder[b.priorite] ?? 0) - (priorityOrder[a.priorite] ?? 0);
-        if (sortKey === 'duration') return Number(b.dureeEstimeeMinutes ?? 0) - Number(a.dureeEstimeeMinutes ?? 0);
-        if (sortKey === 'rank') return a.rank - b.rank;
+        if (sortKey === 'score') {
+          const scoreA = scoreOf(a);
+          const scoreB = scoreOf(b);
+          if (scoreA == null && scoreB != null) return 1;
+          if (scoreB == null && scoreA != null) return -1;
+        }
 
-        const scoreA = scoreOf(a);
-        const scoreB = scoreOf(b);
-        return (scoreB ?? Number.NEGATIVE_INFINITY) - (scoreA ?? Number.NEGATIVE_INFINITY) || a.ticketId - b.ticketId;
+        const comparison = sortKey === 'priority'
+          ? (priorityOrder[a.priorite] ?? 0) - (priorityOrder[b.priorite] ?? 0)
+          : sortKey === 'duration'
+            ? Number(a.dureeEstimeeMinutes ?? 0) - Number(b.dureeEstimeeMinutes ?? 0)
+            : sortKey === 'rank'
+              ? a.rank - b.rank
+              : (scoreOf(a) ?? 0) - (scoreOf(b) ?? 0);
+        return (sortDirection === 'asc' ? comparison : -comparison) || a.ticketId - b.ticketId;
       });
-  }, [client, priority, rankings, search, sortKey]);
+  }, [client, priority, rankings, search, sortDirection, sortKey]);
 
   const returnedCount = rankings.length;
   const pageCount = Math.max(1, Math.ceil(filteredRankings.length / pageSize));
@@ -178,6 +188,15 @@ export default function Priorisation() {
     { Icon: Trophy, label: 'Score TOPSIS maximal', value: maximumScore == null ? 'N/A' : `${(maximumScore * 100).toFixed(1)}%` },
   ];
   useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
+  const resetFilters = () => {
+    setSearch('');
+    setPriority('');
+    setClient('');
+    setSortKey('score');
+    setSortDirection('desc');
+    setPageSize(10);
+    setPage(1);
+  };
   useEffect(() => {
     if (!routeNotification || (!summary && !error)) return;
     const matchingRanking = rankings.find((ticket) => ticket.ticketId === routeNotification.ticketId);
@@ -211,7 +230,6 @@ export default function Priorisation() {
             <Award className="w-7 h-7 text-primary" /> Priorisation Multi-Critères
           </h1>
           <p className="text-gray-400 text-sm">TOPSIS classe les tickets éligibles par proximité avec le meilleur profil. Un score élevé indique un rang relatif supérieur, pas une probabilité.</p>
-          <p className="mt-1 text-xs text-gray-500">Le risque SLA est une estimation future ; la priorité indique la criticité métier du ticket.</p>
         </div>
       </div>
 
@@ -319,20 +337,45 @@ export default function Priorisation() {
 
         <div className="relative">
           <select
+            aria-label="Trier par"
             value={sortKey}
             onChange={(event) => {
-              setSortKey(event.target.value as SortKey);
+              const nextSortKey = event.target.value as SortKey;
+              setSortKey(nextSortKey);
+              setSortDirection(nextSortKey === 'rank' ? 'asc' : 'desc');
               setPage(1);
             }}
             className="appearance-none bg-[#1c1c1c] border border-white/10 text-gray-200 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/30 rounded-lg pl-3 pr-9 py-2 text-sm"
           >
-            <option value="score">Score décroissant</option>
+            <option value="score">Score TOPSIS</option>
             <option value="priority">Criticité</option>
             <option value="duration">Durée estimée</option>
             <option value="rank">Rang global</option>
           </select>
           <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
         </div>
+        <label className="text-sm text-gray-400">
+          Ordre
+          <select
+            aria-label="Ordre de tri"
+            value={sortDirection}
+            onChange={(event) => {
+              setSortDirection(event.target.value as SortDirection);
+              setPage(1);
+            }}
+            className="ml-2 appearance-none rounded-lg border border-white/10 bg-[#1c1c1c] px-3 py-2 text-sm text-gray-200 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+          >
+            <option value="desc">Décroissant</option>
+            <option value="asc">Croissant</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          onClick={resetFilters}
+          className="rounded-lg border border-white/10 px-3 py-2 text-sm text-gray-300 transition hover:bg-white/10"
+        >
+          Réinitialiser les filtres
+        </button>
       </div>
 
       <label className="flex items-center gap-2 text-sm text-gray-400">
@@ -501,7 +544,7 @@ export default function Priorisation() {
             { label: 'Agent responsable', value: selected.kind === 'ranking' ? selected.ticket.agentPrincipal || 'Non assigné' : selected.ticket.agent || 'Non assigné', Icon: UserRound },
             { label: 'Client', value: selected.kind === 'ranking' ? selected.ticket.nomClient || 'Non renseigné' : selected.ticket.client || 'Non renseigné', Icon: Building2 },
             { label: 'Secteur', value: selected.kind === 'ranking' ? selected.ticket.secteur || 'Non renseigné' : 'Non disponible', Icon: MapPin },
-            { label: 'Créé le', value: selected.kind === 'ranking' ? formatDateTime(selected.ticket.timestamp) : formatDateTime(selected.ticket.createdAt), Icon: Clock3 },
+            { label: 'Créé le', value: selected.kind === 'ranking' ? formatDateTime(selected.ticket.dateCreation) : formatDateTime(selected.ticket.createdAt), Icon: Clock3 },
             { label: 'Temps écoulé depuis la création', value: selected.kind === 'ranking' ? elapsedDurationLabel(selected.ticket.tempsEcouleMinutes) : 'Non disponible', Icon: Clock3 },
             { label: 'Temps d’intervention estimé', value: selected.kind === 'ranking' ? durationLabel(selected.ticket.dureeEstimeeMinutes) : 'Non disponible', Icon: Gauge },
             { label: 'Temps agent enregistré', value: selected.kind === 'ranking' ? elapsedDurationLabel(selected.ticket.tempsAgentPrincipalMinutes) : 'Non disponible', Icon: Clock3 },
@@ -512,7 +555,7 @@ export default function Priorisation() {
               {
                 Icon: Gauge,
                 label: 'Score TOPSIS relatif',
-                displayValue: selectedScore == null ? 'N/A' : `${(selectedScore * 100).toFixed(1)}%`,
+                displayValue: selectedScore == null ? 'Non disponible' : `${(selectedScore * 100).toFixed(1)}%`,
                 rangeDescription: 'Coefficient de proximité pour comparer les tickets, pas une probabilité.',
                 value: selectedScore == null ? null : selectedScore * 100,
               },

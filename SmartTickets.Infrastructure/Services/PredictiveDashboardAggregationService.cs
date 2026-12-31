@@ -15,8 +15,14 @@ public sealed class PredictiveDashboardAggregationService
     private static readonly string[] SlaLabels =
         ["Faible", "Modéré", "Élevé", "Critique"];
 
-    private static readonly string[] SatisfactionLabels =
-        ["Insatisfait", "Neutre", "Satisfait"];
+    private static readonly (NiveauSatisfaction Level, string Label)[] SatisfactionLevels =
+    [
+        (NiveauSatisfaction.TresSatisfait, "Très satisfait"),
+        (NiveauSatisfaction.Satisfait, "Satisfait"),
+        (NiveauSatisfaction.Neutre, "Neutre"),
+        (NiveauSatisfaction.Insatisfait, "Insatisfait"),
+        (NiveauSatisfaction.TresInsatisfait, "Très insatisfait")
+    ];
 
     private static readonly string[] UrgencyLabels =
         ["Échéance passée", "< 1h", "1–2h", "2–4h", "4–8h", "> 8h"];
@@ -119,14 +125,14 @@ public sealed class PredictiveDashboardAggregationService
     private static List<PredictionDistributionDTO> BuildSatisfactionDistribution(
         IReadOnlyCollection<PredictiveTicketSnapshot> snapshots)
     {
-        return SatisfactionLabels
-            .Select(label =>
+        return SatisfactionLevels
+            .Select(level =>
             {
                 var count = snapshots.Count(snapshot =>
-                    snapshot.PredictedSatisfactionLevel?.ToString() == label);
+                    snapshot.PredictedSatisfactionLevel == level.Level);
                 return new PredictionDistributionDTO
                 {
-                    Label = label,
+                    Label = level.Label,
                     Count = count,
                     Percentage = Percentage(count, snapshots.Count)
                 };

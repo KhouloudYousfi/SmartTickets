@@ -109,34 +109,38 @@ public sealed class SlaPredictionDashboardServiceTests
         Assert.Equal(firstOverdueItem.OverdueMinutes, second.OverdueTickets.Items.Single().OverdueMinutes);
         VerifyPredictionCount(predictionService, 5);
 
-        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
-            service.GetAsync(new SlaRiskTicketQuery
-            {
-                DashboardRunId = firstRunId,
-                Page = 2,
-                PageSize = 1,
-                Category = "different-category",
-                SortBy = "probability",
-                SortDirection = "desc"
-            }));
-        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
-            service.GetAsync(new SlaRiskTicketQuery
-            {
-                DashboardRunId = firstRunId,
-                Page = 2,
-                PageSize = 1,
-                SortBy = "createdAt",
-                SortDirection = "asc"
-            }));
-        await Assert.ThrowsAsync<DashboardRunUnavailableException>(() =>
-            service.GetAsync(new SlaRiskTicketQuery
-            {
-                DashboardRunId = firstRunId,
-                Page = 2,
-                PageSize = 2,
-                SortBy = "probability",
-                SortDirection = "desc"
-            }));
+        var filtered = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            DashboardRunId = firstRunId,
+            Page = 1,
+            PageSize = 1,
+            Search = "Ticket 4",
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+        Assert.Equal(firstRunId, filtered.DashboardRunId);
+        Assert.Equal(1, filtered.RiskTickets.TotalCount);
+        Assert.Equal(4, filtered.RiskTickets.Items.Single().TicketId);
+
+        var sorted = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            DashboardRunId = firstRunId,
+            Page = 1,
+            PageSize = 1,
+            SortBy = "createdAt",
+            SortDirection = "asc"
+        });
+        Assert.Equal(5, sorted.RiskTickets.Items.Single().TicketId);
+
+        var resized = await service.GetAsync(new SlaRiskTicketQuery
+        {
+            DashboardRunId = firstRunId,
+            Page = 1,
+            PageSize = 2,
+            SortBy = "probability",
+            SortDirection = "desc"
+        });
+        Assert.Equal(2, resized.RiskTickets.Items.Count);
         VerifyPredictionCount(predictionService, 5);
 
         var newTicket = Ticket(6, TicketStatus.Ouvert);
@@ -478,6 +482,32 @@ public sealed class SlaPredictionDashboardServiceTests
         Assert.Equal(3, Search("Unique client").TicketId);
         Assert.Equal(1234, Search("Infrastructure").TicketId);
         Assert.Equal(2, Search("Ada Lovelace").TicketId);
+    }
+
+    [Fact]
+    public void BuildResponse_OverdueTicketSearchIncludesCategoryAndAgent()
+    {
+        var ticketByCategory = Ticket(1, TicketStatus.Ouvert);
+        ticketByCategory.CategorieId = (int)TicketCategory.Infrastructure;
+        ticketByCategory.AgentPrincipal = new Agent { Prenom = "Ada", Nom = "Lovelace" };
+        var ticketByAgent = Ticket(2, TicketStatus.Ouvert);
+        ticketByAgent.CategorieId = (int)TicketCategory.Developpement;
+        ticketByAgent.AgentPrincipal = new Agent { Prenom = "Grace", Nom = "Hopper" };
+        var tickets = new[] { ticketByCategory, ticketByAgent };
+
+        int Search(string value) =>
+            Assert.Single(SlaPredictionDashboardService.BuildResponse(
+                Array.Empty<SlaOperationalPrediction>(),
+                Array.Empty<HistoricalSlaObservation>(),
+                new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc),
+                new SlaRiskTicketQuery { Search = value },
+                alreadyOverdueTickets: tickets.Length,
+                overdueTickets: tickets).OverdueTickets.Items).TicketId;
+
+        Assert.Equal(1, Search("Infrastructure"));
+        Assert.Equal(1, Search("Ada Lovelace"));
+        Assert.Equal(2, Search("Developpement"));
+        Assert.Equal(2, Search("Grace Hopper"));
     }
 
     [Fact]

@@ -270,9 +270,11 @@ public sealed class ReportPredictiveAggregationService
     private static Dictionary<string, int> CreateSatisfactionDistribution() =>
         new(StringComparer.Ordinal)
         {
+            ["TresInsatisfait"] = 0,
             ["Insatisfait"] = 0,
             ["Neutre"] = 0,
-            ["Satisfait"] = 0
+            ["Satisfait"] = 0,
+            ["TresSatisfait"] = 0
         };
 
     private static bool IsValidFutureSlaPrediction(SlaPredictionResponse? prediction) =>

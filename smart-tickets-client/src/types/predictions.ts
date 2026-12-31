@@ -91,11 +91,13 @@ export interface TempsPredictionResponse {
   fromCache: boolean;
 }
 
-export type NiveauSatisfaction = 0 | 1 | 2;
+export type NiveauSatisfaction = 0 | 1 | 2 | 3 | 4;
 export const NiveauSatisfaction = {
-  Insatisfait: 0,
-  Neutre: 1,
-  Satisfait: 2,
+  TresInsatisfait: 0,
+  Insatisfait: 1,
+  Neutre: 2,
+  Satisfait: 3,
+  TresSatisfait: 4,
 } as const;
 
 export interface SatisfactionPredictionResponse {
@@ -130,6 +132,7 @@ export interface RankingResponse {
   secteur: string;
   closenessCoefficient: number;
   rank: number;
+  dateCreation: string;
   timestamp: string;
 }
 
@@ -337,7 +340,12 @@ export interface DashboardPredictifDTO {
   report?: import('./report').ReportResponse | null;
 }
 
-export type SatisfactionLevelLabel = 'Insatisfait' | 'Neutre' | 'Satisfait';
+export type SatisfactionLevelLabel =
+  | 'Très insatisfait'
+  | 'Insatisfait'
+  | 'Neutre'
+  | 'Satisfait'
+  | 'Très satisfait';
 
 export interface SatisfactionDashboardKpis {
   ticketsAnalyzed: number;
@@ -476,9 +484,11 @@ export interface SatisfactionPredictionScoreDiagnostics {
   minimumDisplayedScore: number | null;
   maximumDisplayedScore: number | null;
   meanDisplayedScore: number | null;
-  countBelow2_5: number;
-  count2_5ToLessThan3_5: number;
-  countAtLeast3_5: number;
+  countBelow2: number;
+  count2ToLessThan3: number;
+  count3ToLessThan4: number;
+  count4ToLessThan5: number;
+  countAt5: number;
 }
 
 export interface SatisfactionTicketQuery {

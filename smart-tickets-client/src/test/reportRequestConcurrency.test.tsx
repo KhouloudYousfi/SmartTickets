@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RapportPdf from '../pages/analytics/RapportPdf';
 import { getReport, getSlaRiskTickets } from '../api/reportApi';
@@ -303,6 +303,7 @@ describe('report request concurrency', () => {
     expect(pageSignal?.aborted).toBe(false);
 
     fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+    expect(screen.getByLabelText('Au')).toHaveAttribute('min', '2026-10-05');
     await waitFor(() => expect(getReport).toHaveBeenCalledTimes(2));
     expect(pageSignal?.aborted).toBe(true);
 
@@ -381,6 +382,7 @@ describe('report request concurrency', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres' }));
     expect(screen.getByLabelText('Du')).toHaveValue('');
+    expect(screen.getByLabelText('Au')).not.toHaveAttribute('min');
     await waitFor(() => expect(getReport).toHaveBeenCalledTimes(3));
     const resetRequest = vi.mocked(getReport).mock.calls[2][0];
     expect(resetRequest).not.toHaveProperty('from');
@@ -390,6 +392,66 @@ describe('report request concurrency', () => {
 
     await act(async () => resetReport.resolve(reportWithTicket(3, 1)));
     expect(await screen.findByText('#3 · Ticket 3')).toBeInTheDocument();
+  });
+
+  it('debounces adjacent report date changes into one request', async () => {
+    vi.mocked(getReport).mockResolvedValue(reportWithTicket(1, 1));
+    render(<RapportPdf />);
+    await screen.findByText('#1 · Ticket 1');
+    expect(getReport).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    fireEvent.change(screen.getByLabelText('Au'), { target: { value: '2026-10-10' } });
+
+    await waitFor(() => {
+      expect(getReport).toHaveBeenCalledTimes(2);
+      expect(getReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-05', to: '2026-10-10', riskTicketPage: 1 }),
+        expect.any(AbortSignal),
+      );
+    }, { timeout: 2_000 });
+  });
+
+  it('returns TOPSIS pagination to page one when the report period changes', async () => {
+    const makeReport = (count: number) => {
+      const report = reportWithTicket(1, 1);
+      report.topsis.rankings = Array.from({ length: count }, (_, index) => ({
+        ticketId: index + 1,
+        title: `TOPSIS ticket ${index + 1}`,
+        client: 'Client',
+        category: 'Support',
+        priority: 'High',
+        rank: index + 1,
+        proximityCoefficient: 0.9 - index / 100,
+        slaRisk: 0.2,
+        predictedSatisfaction: 4,
+        estimatedDurationMinutes: 60,
+        slaPredictionAvailable: true,
+        satisfactionPredictionAvailable: true,
+      }));
+      return report;
+    };
+    const initialReport = deferred<ReportResponse>();
+    const filteredReport = deferred<ReportResponse>();
+    vi.mocked(getReport)
+      .mockReturnValueOnce(initialReport.promise)
+      .mockReturnValueOnce(filteredReport.promise);
+
+    render(<RapportPdf />);
+    await act(async () => initialReport.resolve(makeReport(12)));
+    const topsisSection = document.getElementById('report-topsis');
+    if (!topsisSection) throw new Error('TOPSIS report section was not rendered.');
+    fireEvent.click(within(topsisSection).getByRole('button', { name: 'Page suivante' }));
+    expect(await within(topsisSection).findByText('11–12 sur 12')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
+    await waitFor(() => expect(within(topsisSection).getByText('1–10 sur 12')).toBeInTheDocument());
+    await waitFor(() => expect(getReport).toHaveBeenCalledTimes(2));
+    await act(async () => filteredReport.resolve(makeReport(3)));
+    expect(await within(topsisSection).findByText('1–3 sur 3')).toBeInTheDocument();
   });
 
   it('disables printing as soon as date filters change, before the refresh request starts', async () => {
@@ -402,7 +464,6 @@ describe('report request concurrency', () => {
     fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-10-05' } });
 
     expect(screen.getByRole('button', { name: /Imprimer \/ Enregistrer en PDF/ })).toBeDisabled();
-    expect(screen.getByText(/Filtres modifiés ou actualisation en cours/)).toBeInTheDocument();
     expect(getReport).toHaveBeenCalledTimes(1);
   });
 

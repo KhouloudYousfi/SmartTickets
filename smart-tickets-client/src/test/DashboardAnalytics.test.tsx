@@ -174,8 +174,7 @@ describe('AnimatedNumber', () => {
       expect(screen.getByText(/Données à la référence du/)).toBeInTheDocument();
       expect(screen.queryByText(/UTC|Africa\/Tunis|heure de Tunis/)).not.toBeInTheDocument();
       const satisfaction = screen.getByRole('heading', { name: 'Satisfaction historique enregistrée' }).parentElement;
-      expect(satisfaction).toHaveTextContent('cohorte filtrée sur la date de création.');
-      expect(satisfaction).toHaveTextContent('Notes `Ticket.Note` valides (1–5)');
+      expect(satisfaction).toHaveTextContent('Comment les notes historiques enregistrées se répartissent-elles entre les niveaux 1 à 5 ?');
       expect(satisfaction).toHaveTextContent('Aucune note réelle valide (1–5) n’est disponible');
     });
 
@@ -396,6 +395,68 @@ describe('AnimatedNumber', () => {
       expect(screen.getByRole('option', { name: 'Agent clôturé uniquement' })).toBeInTheDocument();
     });
 
+    it('keeps the full agent choices available after applying an agent filter', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      vi.stubGlobal('IntersectionObserver', class {
+        readonly root = null;
+        readonly rootMargin = '0px';
+        readonly thresholds = [0];
+
+        constructor(_callback: IntersectionObserverCallback) {}
+        observe(_target: Element) {}
+        unobserve(_target: Element) {}
+        disconnect() {}
+        takeRecords(): IntersectionObserverEntry[] { return []; }
+      });
+      const allAgents = [
+        { agentId: 1, label: 'Agent A', count: 2, share: 50 },
+        { agentId: 2, label: 'Agent B', count: 2, share: 50 },
+      ];
+      const responseForAgent = (agentId?: number): AnalyticsDashboardResponse => {
+        const agents = agentId === undefined
+          ? allAgents
+          : allAgents.filter((agent) => agent.agentId === agentId);
+        const agentLabels = agents.map((agent) => ({
+          agentId: agent.agentId,
+          label: agent.label,
+          activeTickets: agent.count,
+          closedTickets: 0,
+        }));
+        return {
+          ...analyticsDashboard,
+          metadata: {
+            ...analyticsDashboard.metadata,
+            filters: { ...analyticsDashboard.metadata.filters, agentId: agentId?.toString() ?? null },
+          },
+          workload: { agents, unassignedCount: 0, topNShare: 100 },
+          report: {
+            ...analyticsDashboard.report!,
+            workload: { agents: agentLabels },
+          },
+        };
+      };
+      vi.mocked(getAnalyticsDashboard).mockImplementation(async (request) =>
+        responseForAgent(request?.agentId));
+      render(<DashboardAnalytics />);
+
+      const agentSelect = await screen.findByLabelText('Agent');
+      expect(within(agentSelect).getByRole('option', { name: 'Agent A' })).toBeInTheDocument();
+      expect(within(agentSelect).getByRole('option', { name: 'Agent B' })).toBeInTheDocument();
+
+      fireEvent.change(agentSelect, { target: { value: '1' } });
+      await waitFor(() => expect(getAnalyticsDashboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentId: 1 }),
+        expect.any(AbortSignal),
+      ));
+      expect(within(agentSelect).getByRole('option', { name: 'Agent B' })).toBeInTheDocument();
+
+      fireEvent.change(agentSelect, { target: { value: '2' } });
+      await waitFor(() => expect(getAnalyticsDashboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentId: 2 }),
+        expect.any(AbortSignal),
+      ));
+    });
+
     it('reports an incompatible workload response instead of merging missing IDs as unassigned', async () => {
       vi.stubGlobal('matchMedia', () => ({ matches: true }));
       vi.stubGlobal('IntersectionObserver', class {
@@ -503,6 +564,20 @@ describe('AnimatedNumber', () => {
         expect.objectContaining({ distributionDimension: 'priority', includeOthers: true }),
         expect.anything(),
       ));
+
+      fireEvent.change(screen.getByLabelText('Top N clients'), { target: { value: '150' } });
+      await waitFor(() => expect(getAnalyticsDashboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ topN: 100 }),
+        expect.anything(),
+      ));
+      expect(screen.getByLabelText('Top N clients')).toHaveValue(100);
+      fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres du dashboard' }));
+      await waitFor(() => expect(getAnalyticsDashboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ distributionDimension: 'status', topN: 5, includeOthers: true }),
+        expect.anything(),
+      ));
+      expect(screen.getByLabelText('Dimension')).toHaveValue('status');
+      expect(screen.getByLabelText('Top N clients')).toHaveValue(5);
     });
 
     it('removes the in-card filter groups while keeping the distribution dimension selector', async () => {

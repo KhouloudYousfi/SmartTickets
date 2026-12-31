@@ -4,8 +4,10 @@ using SmartTickets.Core.DTOs;
 
 public static class SatisfactionBusinessRules
 {
-    public const double LowSatisfactionThreshold = 2.5d;
-    public const double SatisfiedSatisfactionThreshold = 3.5d;
+    public const double VeryLowSatisfactionThreshold = 2d;
+    public const double LowSatisfactionThreshold = 3d;
+    public const double SatisfiedSatisfactionThreshold = 4d;
+    public const double VerySatisfiedSatisfactionThreshold = 5d;
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
     public const int ClientTrendPeriodMonths = 3;
@@ -83,9 +85,11 @@ public sealed class SatisfactionPredictionScoreDiagnostics
     public double? MinimumDisplayedScore { get; init; }
     public double? MaximumDisplayedScore { get; init; }
     public double? MeanDisplayedScore { get; init; }
-    public int CountBelow2_5 { get; init; }
-    public int Count2_5ToLessThan3_5 { get; init; }
-    public int CountAtLeast3_5 { get; init; }
+    public int CountBelow2 { get; init; }
+    public int Count2ToLessThan3 { get; init; }
+    public int Count3ToLessThan4 { get; init; }
+    public int Count4ToLessThan5 { get; init; }
+    public int CountAt5 { get; init; }
 }
 
 public sealed class SatisfactionDashboardKpis

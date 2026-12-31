@@ -507,7 +507,7 @@ public sealed class TopsisPrecomputedPredictionTests
             .ReturnsAsync(new SatisfactionPredictionResponse
             {
                 NotePredite = 2.5f,
-                Niveau = NiveauSatisfaction.Neutre
+                Niveau = NiveauSatisfaction.Insatisfait
             });
         var service = new TopsisRankingService(
             sla.Object,

@@ -8,7 +8,8 @@ import { AlertTriangle, Award, Building2, CheckCircle2, CircleDot, Gauge, Refres
 import { predictionsApi } from '../../api/predictionsApi';
 import { apiErrorMessage } from '../../api/apiErrorMessage';
 import type {
-  ModelTrainingSummaryDTO, PredictiveSatisfactionTicketDTO, SatisfactionLevelLabel,
+  NiveauRisque,
+  PredictiveSatisfactionTicketDTO, SatisfactionLevelLabel,
   PredictiveSlaTicketDTO, RankingResponse, UnrankedTicketResponse,
 } from '../../types/predictions';
 import { donutSelectionPlugin, sharedDonutOptions } from '../../components/analytics/chartPlugins';
@@ -34,10 +35,31 @@ const riskDistributionColors = [
   chartOrangePalette.dark,
   '#5f1f0b',
 ] as const;
+const slaRiskLabels: Record<NiveauRisque, string> = {
+  0: 'Low',
+  1: 'Medium',
+  2: 'High',
+  3: 'Critical',
+};
+const slaRiskColors: Record<NiveauRisque, string> = {
+  0: riskDistributionColors[0],
+  1: riskDistributionColors[1],
+  2: riskDistributionColors[2],
+  3: riskDistributionColors[3],
+};
 const satisfactionDistributionColorByLabel: Record<SatisfactionLevelLabel, string> = {
+  'Très satisfait': chartOrangePalette.primary,
+  'Très insatisfait': chartOrangePalette.dark,
   Satisfait: chartOrangePalette.primary,
   Neutre: chartOrangePalette.light,
   Insatisfait: chartOrangePalette.deep,
+};
+const satisfactionLabelByLevel: Record<PredictiveSatisfactionTicketDTO['niveauSatisfaction'], SatisfactionLevelLabel> = {
+  0: 'Très insatisfait',
+  1: 'Insatisfait',
+  2: 'Neutre',
+  3: 'Satisfait',
+  4: 'Très satisfait',
 };
 const cardClass = 'glass-panel p-5';
 const donutOptions = sharedDonutOptions;
@@ -85,13 +107,15 @@ function EmptyState({ text = 'Données insuffisantes' }: { text?: string }) {
   return <p className="flex h-40 items-center justify-center text-sm text-gray-500">{text}</p>;
 }
 
-function modelQualityLabel(status: ModelTrainingSummaryDTO['qualityStatus']): string {
-  switch (status) {
-    case 'ready': return 'Qualité validée';
-    case 'warning': return 'Qualité à surveiller';
-    case 'blocked': return 'Qualité bloquante';
-    case 'unknown': return 'Qualité non renseignée';
-  }
+function getSlaRiskLabel(level: NiveauRisque | null | undefined) {
+  return level == null ? 'N/A' : slaRiskLabels[level] ?? 'N/A';
+}
+
+function getSlaRiskBadgeStyle(level: NiveauRisque | null | undefined) {
+  const color = level == null ? undefined : slaRiskColors[level];
+  return color
+    ? { color, borderColor: color, backgroundColor: `${color}18` }
+    : undefined;
 }
 
 function ChartCard({ id, title, subtitle, children, smallSample = false, controls }: { id: string; title: string; subtitle: string; children: ReactNode; smallSample?: boolean; controls?: ReactNode }) {
@@ -110,7 +134,7 @@ function SlaTable({ items }: { items: PredictiveSlaTicketDTO[] }) {
       item.rank,
       <button key={`sla-ticket-${item.ticketId}`} type="button" className="text-left font-semibold text-white hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Ouvrir les détails du ticket : ${item.titreTicket || `#${item.ticketId}`}`} onClick={() => setSelected(item)}>{item.titreTicket || `#${item.ticketId}`}</button>,
       item.nomClient || 'N/A',
-      item.slaAlreadyOverdue ? 'Échéance dépassée' : String(item.niveauRisque),
+      item.slaAlreadyOverdue ? 'Échéance dépassée' : getSlaRiskLabel(item.niveauRisque),
       item.slaAlreadyOverdue || item.risqueSla == null ? 'Non applicable' : `${(item.risqueSla * 100).toFixed(1)}%`,
     ])} />
     {selected && <TicketDetailsOverlay
@@ -118,7 +142,7 @@ function SlaTable({ items }: { items: PredictiveSlaTicketDTO[] }) {
       kicker={<SmartTicketsWordmark>· Analyse du risque SLA</SmartTicketsWordmark>}
       title={selected.titreTicket || `Ticket #${selected.ticketId}`}
       subtitle={`#${selected.ticketId} · Rang SLA #${selected.rank}`}
-      badge={<><span className="priority-stamp">{selected.slaAlreadyOverdue ? 'ÉCHÉANCE DÉPASSÉE' : `RISQUE · ${selected.niveauRisque ?? 'N/A'}`}</span><span className="ticket-priority-caption">Évaluation SLA</span></>}
+      badge={<><span className="priority-stamp" style={getSlaRiskBadgeStyle(selected.niveauRisque)}>{selected.slaAlreadyOverdue ? 'ÉCHÉANCE DÉPASSÉE' : `RISQUE · ${getSlaRiskLabel(selected.niveauRisque)}`}</span><span className="ticket-priority-caption">Évaluation SLA</span></>}
       onDismiss={() => setSelected(null)}
     >
       <TicketDetailsFacts facts={[
@@ -130,7 +154,7 @@ function SlaTable({ items }: { items: PredictiveSlaTicketDTO[] }) {
       <TicketDetailsMetrics title="Indicateur SLA" metrics={[{
         Icon: ShieldAlert,
         label: 'Probabilité de dépassement futur',
-        displayValue: selected.slaAlreadyOverdue || selected.risqueSla == null || !Number.isFinite(selected.risqueSla) || selected.risqueSla < 0 || selected.risqueSla > 1 ? 'N/A' : `${(selected.risqueSla * 100).toFixed(1)}%`,
+        displayValue: selected.slaAlreadyOverdue || selected.risqueSla == null || !Number.isFinite(selected.risqueSla) || selected.risqueSla < 0 || selected.risqueSla > 1 ? 'Non applicable' : `${(selected.risqueSla * 100).toFixed(1)}%`,
         rangeDescription: selected.slaAlreadyOverdue ? 'L’échéance est passée; ce statut ne constitue pas une probabilité ni un retard observé.' : 'Estimation du modèle pour un dépassement futur.',
         value: selected.slaAlreadyOverdue || selected.risqueSla == null || !Number.isFinite(selected.risqueSla) || selected.risqueSla < 0 || selected.risqueSla > 1 ? null : selected.risqueSla * 100,
       }]} />
@@ -147,14 +171,14 @@ function SatisfactionTable({ items }: { items: PredictiveSatisfactionTicketDTO[]
       <button key={`satisfaction-ticket-${item.ticketId}`} type="button" className="text-left font-semibold text-white hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Ouvrir les détails du ticket : ${item.titreTicket || `#${item.ticketId}`}`} onClick={() => setSelected(item)}>{item.titreTicket || `#${item.ticketId}`}</button>,
       item.nomClient || 'N/A',
       `${item.satisfactionPredite.toFixed(1)}/5`,
-      String(item.niveauSatisfaction),
+      satisfactionLabelByLevel[item.niveauSatisfaction],
     ])} />
     {selected && <TicketDetailsOverlay
       ariaLabel="Détails du ticket à risque d'insatisfaction"
       kicker={<SmartTicketsWordmark>· Satisfaction prédite</SmartTicketsWordmark>}
       title={selected.titreTicket || `Ticket #${selected.ticketId}`}
       subtitle={`#${selected.ticketId} · Rang de risque #${selected.rank}`}
-      badge={<><span className="priority-stamp">SATISFACTION · {selected.niveauSatisfaction}</span><span className="ticket-priority-caption">Estimation du modèle</span></>}
+      badge={<><span className="priority-stamp">SATISFACTION · {satisfactionLabelByLevel[selected.niveauSatisfaction]}</span><span className="ticket-priority-caption">Estimation du modèle</span></>}
       onDismiss={() => setSelected(null)}
     >
       <TicketDetailsFacts facts={[
@@ -164,7 +188,7 @@ function SatisfactionTable({ items }: { items: PredictiveSatisfactionTicketDTO[]
       <TicketDetailsMetrics title="Indicateur de satisfaction" metrics={[{
         Icon: Smile,
         label: 'Satisfaction prédite',
-        displayValue: Number.isFinite(selected.satisfactionPredite) && selected.satisfactionPredite >= 0 && selected.satisfactionPredite <= 5 ? `${selected.satisfactionPredite.toFixed(1)} / 5` : 'N/A',
+        displayValue: Number.isFinite(selected.satisfactionPredite) && selected.satisfactionPredite >= 0 && selected.satisfactionPredite <= 5 ? `${selected.satisfactionPredite.toFixed(1)} / 5` : 'Non disponible',
         rangeDescription: 'Score prédit sur une échelle de 1 à 5; la jauge montre la part de l’échelle.',
         value: Number.isFinite(selected.satisfactionPredite) && selected.satisfactionPredite >= 0 && selected.satisfactionPredite <= 5 ? selected.satisfactionPredite / 5 * 100 : null,
       }]} />
@@ -220,9 +244,9 @@ function TopsisTable({ items, unrankedItems }: { items: RankingResponse[]; unran
         { label: 'Client', value: selected.nomClient || 'Non renseigné', Icon: Building2 },
       ]} />
       <TicketDetailsMetrics metrics={[
-        { Icon: Gauge, label: 'Score TOPSIS relatif', displayValue: Number.isFinite(selected.closenessCoefficient) && selected.closenessCoefficient >= 0 && selected.closenessCoefficient <= 1 ? `${(selected.closenessCoefficient * 100).toFixed(1)}%` : 'N/A', rangeDescription: 'Coefficient de proximité pour comparer les tickets, pas une probabilité.', value: Number.isFinite(selected.closenessCoefficient) && selected.closenessCoefficient >= 0 && selected.closenessCoefficient <= 1 ? selected.closenessCoefficient * 100 : null },
-        { Icon: ShieldAlert, label: 'Risque SLA estimé', displayValue: selected.slaAlreadyOverdue ? 'Échéance dépassée' : Number.isFinite(selected.risqueSla) && selected.risqueSla >= 0 && selected.risqueSla <= 1 ? `${(selected.risqueSla * 100).toFixed(1)}%` : 'N/A', rangeDescription: selected.slaAlreadyOverdue ? 'Échéance passée; retard réel non établi.' : 'Probabilité estimée de dépassement futur.', value: selected.slaAlreadyOverdue || !Number.isFinite(selected.risqueSla) || selected.risqueSla < 0 || selected.risqueSla > 1 ? null : selected.risqueSla * 100 },
-        { Icon: Smile, label: 'Satisfaction prédite', displayValue: Number.isFinite(selected.satisfaction) && selected.satisfaction >= 1 && selected.satisfaction <= 5 ? `${selected.satisfaction.toFixed(1)} / 5` : 'N/A', rangeDescription: 'Note prédite sur 5; distincte d’une note réellement enregistrée.', value: Number.isFinite(selected.satisfaction) && selected.satisfaction >= 1 && selected.satisfaction <= 5 ? selected.satisfaction / 5 * 100 : null },
+        { Icon: Gauge, label: 'Score TOPSIS relatif', displayValue: Number.isFinite(selected.closenessCoefficient) && selected.closenessCoefficient >= 0 && selected.closenessCoefficient <= 1 ? `${(selected.closenessCoefficient * 100).toFixed(1)}%` : 'Non disponible', rangeDescription: 'Coefficient de proximité pour comparer les tickets, pas une probabilité.', value: Number.isFinite(selected.closenessCoefficient) && selected.closenessCoefficient >= 0 && selected.closenessCoefficient <= 1 ? selected.closenessCoefficient * 100 : null },
+        { Icon: ShieldAlert, label: 'Risque SLA estimé', displayValue: selected.slaAlreadyOverdue ? 'Échéance dépassée' : Number.isFinite(selected.risqueSla) && selected.risqueSla >= 0 && selected.risqueSla <= 1 ? `${(selected.risqueSla * 100).toFixed(1)}%` : 'Non disponible', rangeDescription: selected.slaAlreadyOverdue ? 'Échéance passée; retard réel non établi.' : 'Probabilité estimée de dépassement futur.', value: selected.slaAlreadyOverdue || !Number.isFinite(selected.risqueSla) || selected.risqueSla < 0 || selected.risqueSla > 1 ? null : selected.risqueSla * 100 },
+        { Icon: Smile, label: 'Satisfaction prédite', displayValue: Number.isFinite(selected.satisfaction) && selected.satisfaction >= 1 && selected.satisfaction <= 5 ? `${selected.satisfaction.toFixed(1)} / 5` : 'Non disponible', rangeDescription: 'Note prédite sur 5; distincte d’une note réellement enregistrée.', value: Number.isFinite(selected.satisfaction) && selected.satisfaction >= 1 && selected.satisfaction <= 5 ? selected.satisfaction / 5 * 100 : null },
       ]} />
     </TicketDetailsOverlay>}
   </>;
@@ -290,8 +314,6 @@ export default function DashboardPredictif() {
   } = chartData;
   const slaDistributionTotal = dashboard.slaDistribution.reduce((total, item) => total + item.count, 0);
   const satisfactionDistributionTotal = dashboard.satisfactionDistribution.reduce((total, item) => total + item.count, 0);
-  const metrics = dashboard.modelMetrics;
-  const modelEntries = Object.entries(metrics.models ?? {}) as [string, ModelTrainingSummaryDTO][];
   const successfulSlaPredictions = population.slaPredictionsSucceeded;
   const highRiskShare = successfulSlaPredictions > 0
     ? `${((kpis.highOrCriticalSlaRisk / successfulSlaPredictions) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })}% des ${successfulSlaPredictions.toLocaleString('fr-FR')} prédictions futures réussies`
@@ -375,24 +397,6 @@ export default function DashboardPredictif() {
       <SatisfactionTable items={dashboard.topSatisfactionTickets} />
       <TopsisTable items={dashboard.topPrioritaires} unrankedItems={dashboard.topPrioritairesNonClasses ?? []} />
     </section>
-    <Reveal>
-      <section id="predictive-models" aria-labelledby="predictive-models-title" className={`${cardClass} scroll-mt-24`}>
-        <SectionHeading id="predictive-models-title" title="Fiabilité des modèles" className="mb-4" />
-        <p className="mt-1 text-xs text-gray-400">Ces indicateurs décrivent les modèles chargés; cette page ne lance aucun entraînement.</p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {modelEntries.map(([name, model]) => (
-            <div className="rounded-xl border border-white/5 bg-white/5 p-4" key={name}>
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-white">{name}</span>
-                {model.isLoaded ? <CheckCircle2 className="h-4 w-4 text-primary" /> : <AlertTriangle className="h-4 w-4 text-primary" />}
-              </div>
-              <p className="mt-1 text-xs text-gray-300">{model.isLoaded ? 'Modèle chargé' : 'Modèle non chargé'} · {modelQualityLabel(model.qualityStatus)}</p>
-              <p className="mt-1 text-xs text-gray-400">{model.isStale ? 'Version obsolète' : 'Version à jour'}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-    </Reveal>
     <p className="text-right text-xs text-gray-400">Généré le {formatDateTimeInTimeZone(dashboard.generatedAt)}</p>
   </div>;
 }

@@ -53,6 +53,8 @@ public sealed class RankingResponse
     /// </summary>
     public string Priorite { get; init; } = string.Empty;
 
+    public DateTime DateCreation { get; init; }
+
     /// <summary>
     /// Timestamp du calcul.
     /// </summary>

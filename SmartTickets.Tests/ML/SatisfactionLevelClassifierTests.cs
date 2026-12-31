@@ -5,15 +5,29 @@ namespace SmartTickets.Tests.ML;
 public sealed class SatisfactionLevelClassifierTests
 {
     [Theory]
-    [InlineData(2.49f, NiveauSatisfaction.Insatisfait)]
-    [InlineData(2.5f, NiveauSatisfaction.Neutre)]
-    [InlineData(2.51f, NiveauSatisfaction.Neutre)]
-    [InlineData(3.49f, NiveauSatisfaction.Neutre)]
-    [InlineData(3.5f, NiveauSatisfaction.Satisfait)]
-    [InlineData(3.51f, NiveauSatisfaction.Satisfait)]
+    [InlineData(1f, NiveauSatisfaction.TresInsatisfait)]
+    [InlineData(1.99f, NiveauSatisfaction.TresInsatisfait)]
+    [InlineData(2f, NiveauSatisfaction.Insatisfait)]
+    [InlineData(2.99f, NiveauSatisfaction.Insatisfait)]
+    [InlineData(3f, NiveauSatisfaction.Neutre)]
+    [InlineData(3.99f, NiveauSatisfaction.Neutre)]
+    [InlineData(4f, NiveauSatisfaction.Satisfait)]
+    [InlineData(4.99f, NiveauSatisfaction.Satisfait)]
+    [InlineData(5f, NiveauSatisfaction.TresSatisfait)]
     public void Classify_UsesUnroundedScoreThresholds(float score, NiveauSatisfaction expected)
     {
         Assert.Equal(expected, SatisfactionLevelClassifier.Classify(score));
+    }
+
+    [Theory]
+    [InlineData(1f, "Très insatisfait")]
+    [InlineData(2f, "Insatisfait")]
+    [InlineData(3f, "Neutre")]
+    [InlineData(4f, "Satisfait")]
+    [InlineData(5f, "Très satisfait")]
+    public void ToLabel_UsesConfiguredRatingBands(float score, string expected)
+    {
+        Assert.Equal(expected, SatisfactionLevelClassifier.ToLabel(score));
     }
 
     [Theory]

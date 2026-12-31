@@ -65,9 +65,11 @@ public class SatisfactionPredictionResponse
 /// </summary>
 public enum NiveauSatisfaction
 {
+    TresInsatisfait,
     Insatisfait,
     Neutre,
     Satisfait,
+    TresSatisfait,
 }
 
 public static class SatisfactionLevelClassifier
@@ -79,22 +81,34 @@ public static class SatisfactionLevelClassifier
             throw new ArgumentOutOfRangeException(nameof(score), "Satisfaction score must be finite and between 1 and 5.");
         }
 
+        if (score < (float)SatisfactionBusinessRules.VeryLowSatisfactionThreshold)
+        {
+            return NiveauSatisfaction.TresInsatisfait;
+        }
+
         if (score < (float)SatisfactionBusinessRules.LowSatisfactionThreshold)
         {
             return NiveauSatisfaction.Insatisfait;
         }
 
-        return score < (float)SatisfactionBusinessRules.SatisfiedSatisfactionThreshold
-            ? NiveauSatisfaction.Neutre
-            : NiveauSatisfaction.Satisfait;
+        if (score < (float)SatisfactionBusinessRules.SatisfiedSatisfactionThreshold)
+        {
+            return NiveauSatisfaction.Neutre;
+        }
+
+        return score < (float)SatisfactionBusinessRules.VerySatisfiedSatisfactionThreshold
+            ? NiveauSatisfaction.Satisfait
+            : NiveauSatisfaction.TresSatisfait;
     }
 
     public static string ToLabel(float score) =>
         Classify(score) switch
         {
+            NiveauSatisfaction.TresInsatisfait => "Très insatisfait",
             NiveauSatisfaction.Insatisfait => "Insatisfait",
             NiveauSatisfaction.Neutre => "Neutre",
             NiveauSatisfaction.Satisfait => "Satisfait",
+            NiveauSatisfaction.TresSatisfait => "Très satisfait",
             _ => throw new ArgumentOutOfRangeException(nameof(score))
         };
 }

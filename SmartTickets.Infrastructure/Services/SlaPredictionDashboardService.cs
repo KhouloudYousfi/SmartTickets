@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -30,6 +31,8 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
     private readonly IModelProvider? _modelProvider;
     private readonly IMemoryCache? _dashboardRunCache;
     private readonly TimeProvider _timeProvider;
+    private readonly IAgentMetricsProvider? _agentMetricsProvider;
+    private readonly ICollaboratorMetricsProvider? _collaboratorMetricsProvider;
 
     public SlaPredictionDashboardService(
         AppDbContext db,
@@ -37,7 +40,9 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         ILogger<SlaPredictionDashboardService> logger,
         IModelProvider? modelProvider = null,
         IMemoryCache? dashboardRunCache = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IAgentMetricsProvider? agentMetricsProvider = null,
+        ICollaboratorMetricsProvider? collaboratorMetricsProvider = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _predictionService = predictionService ?? throw new ArgumentNullException(nameof(predictionService));
@@ -45,6 +50,8 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         _modelProvider = modelProvider;
         _dashboardRunCache = dashboardRunCache;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _agentMetricsProvider = agentMetricsProvider;
+        _collaboratorMetricsProvider = collaboratorMetricsProvider;
     }
 
     public async Task<SlaPredictionDashboardResponse> GetAsync(
@@ -72,7 +79,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
 
             if (!string.Equals(
                     cachedRun.ContextFingerprint,
-                    BuildRunFingerprint(normalizedQuery, cachedRun.AsOfUtc, cachedRun.ModelGenerationId),
+                    BuildRunFingerprint(cachedRun.AsOfUtc, cachedRun.ModelGenerationId),
                     StringComparison.Ordinal))
             {
                 throw new DashboardRunUnavailableException(normalizedQuery.DashboardRunId);
@@ -123,8 +130,97 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         var failedPredictions = 0;
         var alreadyOverdueTickets = 0;
         var outOfDomainTickets = 0;
-        foreach (var ticket in tickets)
+        var canRunPredictionsInParallel = _agentMetricsProvider is not null
+            && _collaboratorMetricsProvider is not null
+            && tickets.Count > 1;
+
+        if (canRunPredictionsInParallel)
         {
+            var warmupTicket = tickets.First();
+            await _agentMetricsProvider!.GetMetricsAsync(
+                    warmupTicket.AgentPrincipalId,
+                    now,
+                    warmupTicket.Id,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            await _collaboratorMetricsProvider!.GetMetricsAsync(
+                    warmupTicket.Collaborateurs?.Select(collaborator => collaborator.AgentId)
+                        ?? Enumerable.Empty<int>(),
+                    now,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (canRunPredictionsInParallel)
+        {
+            var parallelSuccessfulPredictions = new ConcurrentBag<SlaOperationalPrediction>();
+            var parallelOverdueTickets = new ConcurrentBag<Ticket>();
+            var parallelModelGenerationIds = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            var parallelFailures = 0;
+            var parallelAlreadyOverdue = 0;
+            var parallelOutOfDomain = 0;
+            var parallelOptions = new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8)
+            };
+
+            await Parallel.ForEachAsync(
+                tickets,
+                parallelOptions,
+                async (ticket, predictionCancellation) =>
+                {
+                    try
+                    {
+                        var prediction = await _predictionService
+                            .PredictAtAsync(ticket, now, predictionCancellation)
+                            .ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(prediction?.ModelGenerationId))
+                            parallelModelGenerationIds.TryAdd(prediction.ModelGenerationId, 0);
+
+                        if (prediction?.StatutPrediction == SlaPredictionStatuses.AlreadyOverdue)
+                        {
+                            Interlocked.Increment(ref parallelAlreadyOverdue);
+                            parallelOverdueTickets.Add(ticket);
+                        }
+                        else if (prediction?.StatutPrediction == SlaPredictionStatuses.OutOfDomain)
+                        {
+                            Interlocked.Increment(ref parallelOutOfDomain);
+                        }
+                        else if (prediction?.StatutPrediction == SlaPredictionStatuses.FutureBreachRisk
+                            && prediction.ProbabiliteDepassement is float probability
+                            && prediction.NiveauRisque.HasValue
+                            && IsValidProbability(probability))
+                        {
+                            parallelSuccessfulPredictions.Add(new SlaOperationalPrediction(ticket, prediction));
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref parallelFailures);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        Interlocked.Increment(ref parallelFailures);
+                    }
+                })
+                .ConfigureAwait(false);
+
+            successfulPredictions.AddRange(parallelSuccessfulPredictions.OrderBy(item => item.Ticket.Id));
+            overdueTickets.AddRange(parallelOverdueTickets.OrderBy(ticket => ticket.Id));
+            modelGenerationIds.UnionWith(parallelModelGenerationIds.Keys);
+            failedPredictions = parallelFailures;
+            alreadyOverdueTickets = parallelAlreadyOverdue;
+            outOfDomainTickets = parallelOutOfDomain;
+        }
+        else
+        {
+            foreach (var ticket in tickets)
+            {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
@@ -191,6 +287,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
                     ticket.Id);
             }
         }
+        }
 
         if (modelGenerationIds.Count > 1)
             throw new SlaDashboardModelGenerationChangedException(modelGenerationIds);
@@ -221,7 +318,7 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
                     now,
                     expiresAtUtc,
                     modelGenerationId,
-                    BuildRunFingerprint(normalizedQuery, now, modelGenerationId)),
+                    BuildRunFingerprint(now, modelGenerationId)),
                 new MemoryCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow = DashboardRunLifetime
@@ -470,19 +567,9 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
     }
 
     private static string BuildRunFingerprint(
-        NormalizedTicketQuery query,
         DateTime asOfUtc,
         string? modelGenerationId) =>
         string.Join("|",
-            query.PageSize,
-            query.Search,
-            query.RiskLevel,
-            query.Category,
-            query.Agent,
-            query.Priority,
-            query.MinimumProbability,
-            query.SortBy,
-            query.SortDirection,
             asOfUtc.ToString("O", CultureInfo.InvariantCulture),
             modelGenerationId ?? "<unavailable>");
 
@@ -703,11 +790,24 @@ public sealed class SlaPredictionDashboardService : ISlaPredictionDashboardServi
         string.IsNullOrWhiteSpace(requestedPriority)
             || string.Equals(ticket.Priorite.ToString(), requestedPriority, StringComparison.OrdinalIgnoreCase);
 
-    private static bool MatchesSearch(Ticket ticket, string? search) =>
-        string.IsNullOrWhiteSpace(search)
-            || (int.TryParse(search, out var ticketId) && ticket.Id == ticketId)
-            || ticket.Titre.Contains(search, StringComparison.OrdinalIgnoreCase)
-            || (ticket.Client?.RaisonSociale?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false);
+    private static bool MatchesSearch(Ticket ticket, string? search)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            return true;
+        }
+
+        var term = search.Trim();
+        var idTerm = term.StartsWith('#') ? term[1..] : term;
+        var agent = ticket.AgentPrincipal is null
+            ? "Non assigné"
+            : $"{ticket.AgentPrincipal.Prenom} {ticket.AgentPrincipal.Nom}".Trim();
+        return (int.TryParse(idTerm, out var ticketId) && ticket.Id == ticketId)
+            || ticket.Titre.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || (ticket.Client?.RaisonSociale?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)
+            || GetCategoryName(ticket.CategorieId).Contains(term, StringComparison.OrdinalIgnoreCase)
+            || agent.Contains(term, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static int RiskRank(SlaOperationalPrediction item) =>
         ToRiskLabel(item) switch

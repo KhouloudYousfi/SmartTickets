@@ -178,6 +178,29 @@ describe('Priorisation', () => {
     expect(screen.getByText('1 résultat(s) après filtre · sur 120 retourné(s) · page 1/1')).toBeInTheDocument();
   });
 
+  it('sorts in both directions and resets the complete filter state', async () => {
+    renderPriorisation();
+    const table = await screen.findByRole('table');
+    const firstRank = () => within(table).getAllByRole('row')[1]?.querySelector('td')?.textContent;
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Trier par' }), { target: { value: 'rank' } });
+    await waitFor(() => expect(firstRank()).toBe('#1'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Ordre de tri' }), { target: { value: 'desc' } });
+    await waitFor(() => expect(firstRank()).toBe('#120'));
+
+    fireEvent.change(
+      screen.getByPlaceholderText('Rechercher ticket, titre, client, priorité, statut, catégorie ou secteur...'),
+      { target: { value: 'Ticket 120' } },
+    );
+    expect(await screen.findByText('1 résultat(s) après filtre · sur 120 retourné(s) · page 1/1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres' }));
+
+    await waitFor(() => expect(screen.getByText('120 résultat(s) après filtre · sur 120 retourné(s) · page 1/12')).toBeInTheDocument());
+    expect(screen.getByRole('combobox', { name: 'Trier par' })).toHaveValue('score');
+    expect(screen.getByRole('combobox', { name: 'Ordre de tri' })).toHaveValue('desc');
+    expect(screen.getByRole('combobox', { name: 'Taille de page' })).toHaveValue('10');
+  });
+
   it('searches with the displayed French priority label', async () => {
     renderPriorisation();
     await screen.findByRole('table');

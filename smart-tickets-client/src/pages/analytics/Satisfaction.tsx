@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, Doughnut } from 'react-chartjs-2';
 import {
   ArcElement,
@@ -58,10 +58,9 @@ import {
 } from '../../components/analytics/monthlyForecastChart';
 import { useViewportVisible } from '../../components/analytics/useViewportVisible';
 import { DASHBOARD_REFRESH_INTERVALS_MS, useDashboardRefresh } from '../../hooks/useDashboardRefresh';
-import AnimatedGauge from '../../components/analytics/AnimatedGauge';
 import {
   buildSatisfactionDashboardDataContract,
-  buildSatisfactionDistributionData,
+  buildPredictedRatingData,
   buildSatisfactionScoreData,
 } from './satisfactionDashboardContract';
 import { formatPriorityLabel } from '../../utils/ticketLabels';
@@ -74,9 +73,17 @@ ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LinearSc
 
 const cardClass = 'glass-panel p-5';
 const filterControlClass = 'mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#101010] px-3 text-sm text-white transition-colors focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/30';
-const satisfactionLevelOrder: SatisfactionLevelLabel[] = ['Satisfait', 'Neutre', 'Insatisfait'];
+const satisfactionLevelOrder: SatisfactionLevelLabel[] = [
+  'Très satisfait',
+  'Satisfait',
+  'Neutre',
+  'Insatisfait',
+  'Très insatisfait',
+];
 const priorityOrder = ['Low', 'Medium', 'High', 'Critical'] as const;
 const satisfactionLevelColors: Record<SatisfactionLevelLabel, string> = {
+  'Très satisfait': '#e18a5d',
+  'Très insatisfait': '#a64b2a',
   Satisfait: '#cf7440',
   Neutre: '#a99a88',
   Insatisfait: '#c98258',
@@ -133,7 +140,6 @@ function ChartCard({
   delay = 0,
   placeholder,
   deferContent = true,
-  footer,
   controls,
 }: {
   id: string;
@@ -143,7 +149,6 @@ function ChartCard({
   delay?: number;
   placeholder?: ReactNode;
   deferContent?: boolean;
-  footer?: ReactNode;
   controls?: ReactNode;
 }) {
   const { ref, visible } = useViewportVisible();
@@ -167,7 +172,6 @@ function ChartCard({
             {controls}
           </div>
           <div className="dashboard-chart-plot mt-3 overflow-x-auto">{!deferContent || contentReady ? children : placeholder ?? null}</div>
-          {footer && <div className="mt-2 text-xs text-gray-500">{footer}</div>}
       </section>
     </div>
   );
@@ -207,23 +211,22 @@ function AnimatedKpiValue({ value, formatter }: { value: number | null; formatte
 }
 
 function SatisfactionLevels({
-  items,
+  scoreDistribution,
   sourcePopulation,
 }: {
-  items: SatisfactionDashboardResponse['predictionDistribution'];
+  scoreDistribution: SatisfactionDashboardResponse['scoreDistribution'];
   sourcePopulation: number;
 }) {
-  const styles: Record<SatisfactionLevelLabel, { color: string; Icon: typeof Smile }> = {
-    Satisfait: { color: satisfactionLevelColors.Satisfait, Icon: Smile },
-    Neutre: { color: satisfactionLevelColors.Neutre, Icon: Meh },
-    Insatisfait: { color: satisfactionLevelColors.Insatisfait, Icon: Frown },
-  };
-  const orderedItems = [...items].sort((left, right) =>
-    satisfactionLevelOrder.indexOf(left.level) - satisfactionLevelOrder.indexOf(right.level),
-  );
-  const distributionData = buildSatisfactionDistributionData(orderedItems);
+  const distributionData = buildPredictedRatingData(scoreDistribution);
   const total = distributionData.total;
-  if (total === 0) return <div className="flex h-full items-center justify-center text-sm text-gray-500">Aucune prédiction valide</div>;
+  const colors = [
+    satisfactionLevelColors.Satisfait,
+    satisfactionLevelColors.Satisfait,
+    satisfactionLevelColors.Neutre,
+    satisfactionLevelColors.Insatisfait,
+    satisfactionLevelColors.Insatisfait,
+  ];
+  const icons = [Smile, Smile, Meh, Frown, Frown] as const;
   return (
     <div
       className="flex h-full flex-col justify-center gap-3"
@@ -235,24 +238,26 @@ function SatisfactionLevels({
       data-values={distributionData.values.join(',')}
       data-total={distributionData.total}
     >
-      {orderedItems.map((item) => {
-        const percentage = (item.count / total) * 100;
-        const { color, Icon } = styles[item.level];
+      {distributionData.labels.map((label, index) => {
+        const count = distributionData.values[index] ?? 0;
+        const percentage = total > 0 ? (count / total) * 100 : 0;
+        const color = colors[index] ?? satisfactionLevelColors.Neutre;
+        const Icon = icons[index] ?? Meh;
         return (
-          <div key={item.level} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
+          <div key={label} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border" style={{ backgroundColor: 'var(--theme-elevated)', borderColor: 'var(--theme-border)' }}>
               <Icon className="h-6 w-6" style={{ color }} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center justify-between gap-2 text-sm">
-                <span className="truncate text-gray-300">{item.level}</span>
+                <span className="truncate text-gray-300">{label}</span>
                 <span className="font-medium" style={{ color }}>{percentage.toFixed(0)}%</span>
               </div>
               <div className="mt-1 h-3 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--theme-chart-track)' }}>
                 <div className="h-full rounded-full transition-all duration-1000" style={{ width: `${percentage}%`, backgroundColor: color }} />
               </div>
             </div>
-            <span className="text-xs text-gray-500">{item.count}</span>
+            <span className="text-xs text-gray-500">{count}</span>
           </div>
         );
       })}
@@ -274,13 +279,13 @@ export default function Satisfaction() {
   const [sort, setSort] = useState<SatisfactionTicketQuery['sort']>('predictedSatisfaction');
   const [sortDirection, setSortDirection] = useState<SatisfactionTicketQuery['sortDirection']>('asc');
   const [selectedTicket, setSelectedTicket] = useState<SatisfactionTicketItem | null>(null);
-  const [dashboardRunId, setDashboardRunId] = useState<string | undefined>(undefined);
+  const dashboardRunIdRef = useRef<string | undefined>(undefined);
 
   const loadDashboard = useCallback(
     (signal: AbortSignal, reason: 'load' | 'interval' | 'visibility' | 'manual') => {
       const refreshRun = reason !== 'load';
       return predictionsApi.getSatisfactionDashboard({
-        page: refreshRun ? 1 : page,
+        page,
         pageSize,
         search: debouncedSearch || undefined,
         satisfactionLevel: satisfactionLevel || undefined,
@@ -289,10 +294,10 @@ export default function Satisfaction() {
         priority: priority || undefined,
         sort,
         sortDirection,
-        dashboardRunId: refreshRun ? undefined : dashboardRunId,
+        dashboardRunId: refreshRun ? undefined : dashboardRunIdRef.current,
       }, signal);
     },
-    [agent, category, dashboardRunId, debouncedSearch, page, pageSize, priority, satisfactionLevel, sort, sortDirection],
+    [agent, category, debouncedSearch, page, pageSize, priority, satisfactionLevel, sort, sortDirection],
   );
   const {
     data: dashboard,
@@ -304,14 +309,16 @@ export default function Satisfaction() {
   });
 
   useEffect(() => {
-    if (dashboard?.dashboardRunId && dashboard.dashboardRunId !== dashboardRunId) {
-      setDashboardRunId(dashboard.dashboardRunId);
+    if (dashboard?.dashboardRunId) {
+      dashboardRunIdRef.current = dashboard.dashboardRunId;
     }
-  }, [dashboard, dashboardRunId]);
+  }, [dashboard]);
 
   useEffect(() => {
     if (dashboard) {
-      setPage((current) => current === dashboard.riskTickets.page ? current : dashboard.riskTickets.page);
+      const lastPage = Math.max(1, dashboard.riskTickets.totalPages);
+      const responsePage = Math.min(Math.max(1, dashboard.riskTickets.page), lastPage);
+      setPage((current) => current === responsePage ? current : responsePage);
     }
   }, [dashboard]);
 
@@ -320,7 +327,6 @@ export default function Satisfaction() {
     if (nextSearch === debouncedSearch) return undefined;
 
     const timer = window.setTimeout(() => {
-      setDashboardRunId(undefined);
       setDebouncedSearch(nextSearch);
       setPage(1);
     }, 300);
@@ -329,7 +335,20 @@ export default function Satisfaction() {
 
   const updateFilter = (setter: (value: string) => void, value: string) => {
     setter(value);
-    setDashboardRunId(undefined);
+    setPage(1);
+  };
+  const resetFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setSatisfactionLevel('');
+    setCategory('');
+    setAgent('');
+    setPriority('');
+    setSort('predictedSatisfaction');
+    setSortDirection('asc');
+    setPageSize(20);
+    setAgentTopN(5);
+    setClientTopN(5);
     setPage(1);
   };
 
@@ -497,7 +516,13 @@ export default function Satisfaction() {
     };
   }, [dashboard]);
   const matrixRows = useMemo(() => {
-    const rows: SatisfactionLevelLabel[] = ['Insatisfait', 'Neutre', 'Satisfait'];
+    const rows: SatisfactionLevelLabel[] = [
+      'Très insatisfait',
+      'Insatisfait',
+      'Neutre',
+      'Satisfait',
+      'Très satisfait',
+    ];
     const map = new Map<string, number>();
     for (const item of dashboard?.satisfactionByPriority ?? []) {
       map.set(`${item.satisfactionLevel}|${item.priority}`, item.count);
@@ -517,9 +542,7 @@ export default function Satisfaction() {
     ? buildSatisfactionDashboardDataContract(dashboard)
     : null;
   const distributionData = dashboard
-    ? buildSatisfactionDistributionData([...dashboard.predictionDistribution].sort((left, right) =>
-      satisfactionLevelOrder.indexOf(left.level) - satisfactionLevelOrder.indexOf(right.level),
-    ))
+    ? buildPredictedRatingData(dashboard.scoreDistribution)
     : null;
   const scoreBinData = useMemo(
     () => dashboard ? buildSatisfactionScoreData(dashboard.scoreDistribution) : null,
@@ -621,7 +644,7 @@ export default function Satisfaction() {
             {dataContract?.isConsistent && (
               <>
                 <ChartCard id="satisfaction-level-distribution" delay={0} title="Distribution des niveaux de satisfaction prédits" question="Quel niveau est le plus souvent prédit ?">
-                  <SatisfactionLevels items={dashboard.predictionDistribution} sourcePopulation={dataContract.predictionPopulationCount} />
+                  <SatisfactionLevels scoreDistribution={dashboard.scoreDistribution} sourcePopulation={dataContract.predictionPopulationCount} />
                 </ChartCard>
                 <ChartCard
                   id="satisfaction-score-distribution"
@@ -690,7 +713,6 @@ export default function Satisfaction() {
                   title="Évolution des notes par client"
                   question="Quelles moyennes ont le plus évolué ? Une valeur négative indique une baisse, une positive une hausse."
                   controls={<label className="shrink-0 text-xs text-gray-400">Top N <input aria-label="Top N évolution par client" type="number" min="1" max="20" value={clientTopN} onChange={(event) => setClientTopN(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} className="ml-1 w-16 rounded-lg border border-white/10 bg-[#101010] px-2 py-1 text-sm text-white focus:border-orange-500 focus:outline-none" /></label>}
-                  footer={`Notes réelles de tickets clôturés : ${formatMonthWindow(dashboard.clientTrends.previousPeriodStart, dashboard.clientTrends.periodMonths)} comparé à ${formatMonthWindow(dashboard.clientTrends.recentPeriodStart, dashboard.clientTrends.periodMonths)}. ${dashboard.clientTrends.clients.length} client(s) comparé(s), avec au moins ${dashboard.clientTrends.minimumNotesPerPeriod} notes valides par période. Comparaison descriptive, non causale.`}
                 >
                   {dashboard.clientTrends.clients.length > 0 ? (
                     <div
@@ -754,7 +776,9 @@ export default function Satisfaction() {
                 <input
                   aria-label="Recherche des tickets de satisfaction"
                   value={search}
-                  onChange={(event) => updateFilter(setSearch, event.target.value)}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                  }}
                   className={filterControlClass}
                   placeholder="Référence, n° de ticket ou client"
                 />
@@ -789,25 +813,28 @@ export default function Satisfaction() {
               </label>
               <label className="text-xs text-gray-400">
                 Trier par
-                <select value={sort} onChange={(event) => { setDashboardRunId(undefined); setSort(event.target.value as SatisfactionTicketQuery['sort']); setPage(1); }} className={filterControlClass}>
+                <select value={sort} onChange={(event) => { setSort(event.target.value as SatisfactionTicketQuery['sort']); setPage(1); }} className={filterControlClass}>
                   <option value="predictedSatisfaction">Satisfaction prédite</option>
                   <option value="date">Date</option>
                 </select>
               </label>
               <label className="text-xs text-gray-400">
                 Ordre
-                <select value={sortDirection} onChange={(event) => { setDashboardRunId(undefined); setSortDirection(event.target.value as SatisfactionTicketQuery['sortDirection']); setPage(1); }} className={filterControlClass}>
+                <select value={sortDirection} onChange={(event) => { setSortDirection(event.target.value as SatisfactionTicketQuery['sortDirection']); setPage(1); }} className={filterControlClass}>
                   <option value="asc">Croissant</option>
                   <option value="desc">Décroissant</option>
                 </select>
               </label>
               <label className="text-xs text-gray-400">
                 Taille de page
-                <select value={pageSize} onChange={(event) => { setDashboardRunId(undefined); setPageSize(Number(event.target.value)); setPage(1); }} className={filterControlClass}>
+                <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }} className={filterControlClass}>
                   {[10, 20, 50, 100].map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
               </label>
             </div>
+            <button type="button" aria-label="Réinitialiser les filtres de satisfaction" onClick={resetFilters} className="mt-3 rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 transition hover:bg-white/10">
+              Réinitialiser les filtres
+            </button>
           </div>
           </Reveal>
 
@@ -912,10 +939,10 @@ export default function Satisfaction() {
               { label: 'Catégorie', value: selectedTicket.category || 'Non renseignée', Icon: Tags },
               { label: 'Agent responsable', value: selectedTicket.agent || 'Non assigné', Icon: UserRound },
               { label: 'Priorité métier', value: formatPriorityLabel(selectedTicket.priority), Icon: CircleDot },
-              { label: 'Date du ticket', value: selectedTicket.date ? formatDateInTimeZone(selectedTicket.date) : 'N/A', Icon: CalendarDays },
-              { label: 'Note réellement enregistrée', value: formatScore(selectedTicket.actualSatisfaction), Icon: Smile },
-              { label: 'Seuil de satisfaction', value: Number.isFinite(selectedTicket.threshold) ? `${selectedTicket.threshold.toFixed(1)} / 5` : 'N/A', Icon: ShieldAlert },
-              { label: 'Distance au seuil', value: selectedTicket.distanceToThreshold == null || !Number.isFinite(selectedTicket.distanceToThreshold) ? 'N/A' : selectedTicket.distanceToThreshold.toFixed(2), Icon: Gauge },
+              { label: 'Date du ticket', value: selectedTicket.date ? formatDateInTimeZone(selectedTicket.date) : 'Non renseignée', Icon: CalendarDays },
+              ...(selectedTicket.actualSatisfaction == null ? [] : [{ label: 'Note réellement enregistrée', value: formatScore(selectedTicket.actualSatisfaction), Icon: Smile }]),
+              { label: 'Seuil de satisfaction', value: Number.isFinite(selectedTicket.threshold) ? `${selectedTicket.threshold.toFixed(1)} / 5` : 'Non renseigné', Icon: ShieldAlert },
+              { label: 'Distance au seuil', value: selectedTicket.distanceToThreshold == null || !Number.isFinite(selectedTicket.distanceToThreshold) ? 'Non disponible' : selectedTicket.distanceToThreshold.toFixed(2), Icon: Gauge },
             ]} />
             <TicketDetailsMetrics title="Indicateur de satisfaction" metrics={[{
               Icon: Smile,
@@ -927,17 +954,6 @@ export default function Satisfaction() {
             <p className="ticket-receipt-note">La prédiction décrit une estimation du modèle. La note enregistrée, lorsqu’elle existe, est affichée séparément et n’est pas calculée à partir de cette prédiction.</p>
           </TicketDetailsOverlay>}
 
-          <Reveal className="order-8">
-          <section id="satisfaction-model" aria-labelledby="satisfaction-model-title" className={`${cardClass} scroll-mt-24`}>
-            <SectionHeading id="satisfaction-model-title" title="Performance du modèle" className="mb-4" />
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-              <AnimatedGauge label="MAE" value={dashboard.modelPerformance?.mae ?? null} maximum={5} decimals={3} percentage={false} />
-              <AnimatedGauge label="RMSE" value={dashboard.modelPerformance?.rmse ?? null} maximum={5} decimals={3} percentage={false} />
-              <AnimatedGauge label="R²" value={dashboard.modelPerformance?.r2 ?? null} maximum={1} decimals={3} percentage={false} />
-              <AnimatedGauge label="ValidationSamples" value={dashboard.modelPerformance?.validationSamples ?? null} maximum={Math.max(1, dashboard.modelPerformance?.validationSamples ?? 1)} decimals={0} percentage={false} />
-            </div>
-          </section>
-          </Reveal>
         </div>
       ) : (
         <div className="glass-panel p-8 text-sm text-gray-500">Aucune donnée satisfaisante disponible.</div>

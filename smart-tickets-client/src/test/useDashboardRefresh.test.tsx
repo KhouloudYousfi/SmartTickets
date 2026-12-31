@@ -238,18 +238,24 @@ describe('useDashboardRefresh', () => {
     expect(onRender.mock.calls.length).toBeGreaterThan(settledRenderCount);
   });
 
-  it('ignores an obsolete result and serializes a request after its current call settles', async () => {
+  it('aborts an obsolete request and starts the new loader immediately', async () => {
     vi.useFakeTimers();
     const oldResponse = deferred<string>();
     const newResponse = deferred<string>();
-    const oldLoader = vi.fn().mockReturnValue(oldResponse.promise);
+    let oldSignal: AbortSignal | undefined;
+    const oldLoader = vi.fn((signal: AbortSignal) => {
+      oldSignal = signal;
+      return oldResponse.promise;
+    });
     const newLoader = vi.fn().mockReturnValue(newResponse.promise);
     const { rerender } = render(<Probe load={oldLoader} />);
 
     rerender(<Probe load={newLoader} />);
-    expect(newLoader).not.toHaveBeenCalled();
-    await act(async () => oldResponse.resolve('obsolète'));
+    expect(oldSignal?.aborted).toBe(true);
     expect(newLoader).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('value')).toHaveTextContent('aucune donnée');
+
+    await act(async () => oldResponse.resolve('obsolète'));
     expect(screen.getByTestId('value')).toHaveTextContent('aucune donnée');
     await act(async () => newResponse.resolve('courante'));
 

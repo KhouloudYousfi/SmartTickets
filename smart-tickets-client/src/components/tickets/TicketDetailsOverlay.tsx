@@ -49,7 +49,7 @@ function isTopmostDialog(dialog: HTMLElement): boolean {
 
 interface TicketDetailsOverlayProps {
   ariaLabel: string;
-  kicker: string;
+  kicker: ReactNode;
   title: string;
   subtitle: string;
   badge?: ReactNode;

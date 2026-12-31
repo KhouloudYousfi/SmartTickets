@@ -64,6 +64,47 @@ public sealed class SatisfactionDashboardServiceTests
     }
 
     [Fact]
+    public async Task FilterChange_ReusesPredictionRunWithoutReInference()
+    {
+        await using var db = CreateDatabase();
+        await AddTicketsAsync(db,
+            Ticket(1, "low", DateTime.UtcNow.AddDays(-3)),
+            Ticket(2, "medium", DateTime.UtcNow.AddDays(-2)),
+            Ticket(3, "high", DateTime.UtcNow.AddDays(-1)));
+
+        var fake = new FakePredictionService(id => Prediction(id == 1 ? 2.1f : id == 2 ? 2.4f : 4.1f));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = new SatisfactionDashboardService(
+            db,
+            fake,
+            NullLogger<SatisfactionDashboardService>.Instance,
+            dashboardRunCache: cache);
+
+        var first = await service.GetAsync(new SatisfactionTicketQuery
+        {
+            Page = 1,
+            PageSize = 20,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+        Assert.Equal(3, fake.CallCount);
+
+        var filtered = await service.GetAsync(new SatisfactionTicketQuery
+        {
+            DashboardRunId = first.DashboardRunId,
+            Search = "medium",
+            Page = 1,
+            PageSize = 20,
+            Sort = "predictedSatisfaction",
+            SortDirection = "asc"
+        });
+
+        Assert.Equal(3, fake.CallCount);
+        Assert.Equal(1, filtered.RiskTickets.TotalCount);
+        Assert.Equal(2, filtered.RiskTickets.Items.Single().TicketId);
+    }
+
+    [Fact]
     public async Task ApiContainer_InjectsCachedSatisfactionDashboardAndMapsExpiredRuns()
     {
         var fake = new FakePredictionService(_ => Prediction(2.4f));
@@ -525,8 +566,8 @@ public sealed class SatisfactionDashboardServiceTests
 
         var result = await service.GetAsync();
 
-        Assert.Equal(12, result.SatisfactionByPriority.Count);
-        Assert.Equal(8, result.ScoreDistribution.Count);
+        Assert.Equal(20, result.SatisfactionByPriority.Count);
+        Assert.Equal(9, result.ScoreDistribution.Count);
         Assert.Equal(1, result.ScoreDistribution[^1].Count);
         Assert.Equal(1, result.PredictionPopulationCount);
         Assert.Equal(0, result.RiskTicketCount);
@@ -557,7 +598,7 @@ public sealed class SatisfactionDashboardServiceTests
         Assert.Equal(430, result.Kpis.TicketsAnalyzed);
         Assert.Equal(430, result.Distribution.Sum(item => item.Count));
         Assert.Equal(430, result.ScoreDistribution.Sum(item => item.Count));
-        Assert.Equal(new[] { 1, 0, 429 }, result.PredictionDistribution.Select(item => item.Count));
+        Assert.Equal(new[] { 0, 273, 156, 1, 0 }, result.PredictionDistribution.Select(item => item.Count));
         Assert.Equal(1, result.RiskTicketCount);
         Assert.Equal(1, result.RiskTickets.TotalCount);
         Assert.Single(result.RiskTickets.Items);
@@ -576,10 +617,12 @@ public sealed class SatisfactionDashboardServiceTests
         Assert.Equal(2.49, diagnostics.MinimumDisplayedScore!.Value, precision: 5);
         Assert.Equal(4.7, diagnostics.MaximumDisplayedScore!.Value, precision: 5);
         Assert.Equal(diagnostics.MeanRawScore, diagnostics.MeanDisplayedScore);
-        Assert.Equal(1, diagnostics.CountBelow2_5);
-        Assert.Equal(diagnostics.CountBelow2_5, result.RiskTicketCount);
-        Assert.Equal(0, diagnostics.Count2_5ToLessThan3_5);
-        Assert.Equal(429, diagnostics.CountAtLeast3_5);
+        Assert.Equal(0, diagnostics.CountBelow2);
+        Assert.Equal(1, diagnostics.Count2ToLessThan3);
+        Assert.Equal(156, diagnostics.Count3ToLessThan4);
+        Assert.Equal(273, diagnostics.Count4ToLessThan5);
+        Assert.Equal(0, diagnostics.CountAt5);
+        Assert.Equal(diagnostics.CountBelow2 + diagnostics.Count2ToLessThan3, result.RiskTicketCount);
     }
 
     [Fact]
@@ -606,27 +649,34 @@ public sealed class SatisfactionDashboardServiceTests
     {
         await using var db = CreateDatabase();
         await AddTicketsAsync(db,
-            Ticket(1, "2.49", DateTime.UtcNow.AddMinutes(-6)),
-            Ticket(2, "2.5", DateTime.UtcNow.AddMinutes(-5)),
-            Ticket(3, "2.51", DateTime.UtcNow.AddMinutes(-4)),
-            Ticket(4, "3.49", DateTime.UtcNow.AddMinutes(-3)),
-            Ticket(5, "3.5", DateTime.UtcNow.AddMinutes(-2)),
-            Ticket(6, "3.51", DateTime.UtcNow.AddMinutes(-1)));
+            Ticket(1, "1.99", DateTime.UtcNow.AddMinutes(-8)),
+            Ticket(2, "2.0", DateTime.UtcNow.AddMinutes(-7)),
+            Ticket(3, "2.99", DateTime.UtcNow.AddMinutes(-6)),
+            Ticket(4, "3.0", DateTime.UtcNow.AddMinutes(-5)),
+            Ticket(5, "3.99", DateTime.UtcNow.AddMinutes(-4)),
+            Ticket(6, "4.0", DateTime.UtcNow.AddMinutes(-3)),
+            Ticket(7, "4.99", DateTime.UtcNow.AddMinutes(-2)),
+            Ticket(8, "5.0", DateTime.UtcNow.AddMinutes(-1)));
 
         var result = await CreateService(db, id => id switch
         {
-            1 => Prediction(2.49f),
-            2 => Prediction(2.5f),
-            3 => Prediction(2.51f),
-            4 => Prediction(3.49f),
-            5 => Prediction(3.5f),
-            _ => Prediction(3.51f)
+            1 => Prediction(1.99f),
+            2 => Prediction(2.0f),
+            3 => Prediction(2.99f),
+            4 => Prediction(3.0f),
+            5 => Prediction(3.99f),
+            6 => Prediction(4.0f),
+            7 => Prediction(4.99f),
+            _ => Prediction(5.0f)
         }).GetAsync(new SatisfactionTicketQuery { PageSize = 100 });
 
-        Assert.Equal(1, result.Kpis.AtRiskTickets);
-        Assert.Equal(1, result.RiskTickets.TotalCount);
+        Assert.Equal(3, result.Kpis.AtRiskTickets);
+        Assert.Equal(3, result.RiskTickets.TotalCount);
         Assert.Equal(1, result.RiskTickets.TotalPages);
-        Assert.Equal(1, result.RiskTickets.Items.Single().TicketId);
+        Assert.Equal(new[] { 1, 2, 3 }, result.RiskTickets.Items.Select(item => item.TicketId));
+        Assert.Equal(
+            new[] { "Très satisfait", "Satisfait", "Neutre", "Insatisfait", "Très insatisfait" },
+            result.Distribution.Select(item => item.Level));
     }
 
     [Fact]
@@ -952,7 +1002,9 @@ public sealed class SatisfactionDashboardServiceTests
             NotePredite = value,
             RawNotePredite = raw ?? value,
             NoteReelle = actual,
-            Niveau = NiveauSatisfaction.Neutre
+            Niveau = value is >= 1f and <= 5f
+                ? SatisfactionLevelClassifier.Classify(value)
+                : NiveauSatisfaction.Neutre
         };
 
     private sealed class FakePredictionService : ISatisfactionPredictionService
